@@ -64,11 +64,16 @@ DUBAI = pendulum.timezone("Asia/Dubai")
 
 # ------------------------------------------------------------------ helpers
 def _load_raw():
-    """Reload the three source datasets (tasks do not share Python objects, only small XCom values)."""
+    """Reload the source datasets (tasks do not share Python objects, only small XCom values).
+
+    The three extract_* tasks are the ones the brief specifies; the salary-history change log is
+    loaded here as well because the DQ gate covers all four datasets.
+    """
     return {
         "projects": etl.load_projects(os.path.join(DATA_DIR, "projects.csv")),
         "employees": etl.load_employees(os.path.join(DATA_DIR, "employees.csv")),
         "transactions": etl.load_transactions(os.path.join(DATA_DIR, "transactions.json")),
+        "employees_salary_history": etl.load_salary_history(os.path.join(DATA_DIR, "employees_salary_history.csv")),
     }
 
 
@@ -76,7 +81,9 @@ def _build_clean(raw):
     projects = etl.transform_projects(raw["projects"])
     employees = etl.clean_employees(raw["employees"])
     transactions = etl.enrich_transactions(raw["transactions"], projects, employees)
-    return {"projects": projects, "employees": employees, "transactions": transactions}
+    history = etl.clean_salary_history(raw["employees_salary_history"])
+    return {"projects": projects, "employees": employees, "transactions": transactions,
+            "employees_salary_history": history}
 
 
 def _run_gate(tables, stage):
@@ -122,7 +129,9 @@ def extract_transactions(**context):
 
 def validate_data_quality(**context):
     """DQ GATE. Raises ValueError (DataQualityGateError) -> task fails -> downstream tasks do not run."""
-    results = _run_gate(_load_raw(), stage="raw")
+    raw = _load_raw()
+    context["ti"].xcom_push(key="history_raw_count", value=len(raw["employees_salary_history"]))
+    results = _run_gate(raw, stage="raw")
     summary = _summarise(results)
     context["ti"].xcom_push(key="dq_raw_summary", value=summary)
     logger.info("DQ gate passed: %s", summary)
@@ -141,7 +150,8 @@ def load_to_output(**context):
     raw = _load_raw()
     clean = _build_clean(raw)
     files = etl.write_outputs(clean["projects"], clean["employees"], clean["transactions"],
-                              raw_counts={k: len(v) for k, v in raw.items()})
+                              raw_counts={k: len(v) for k, v in raw.items()},
+                              salary_history=clean["employees_salary_history"])
     context["ti"].xcom_push(key="files_written", value=files)
     for path in files:
         logger.info("Wrote %s", path)
@@ -151,6 +161,7 @@ def generate_pipeline_report(**context):
     ti = context["ti"]
     pull = lambda key, task: ti.xcom_pull(key=key, task_ids=task)  # noqa: E731
     raw_counts = {n: pull("%s_raw_count" % n, "extract_%s" % n) for n in ("projects", "employees", "transactions")}
+    raw_counts["employees_salary_history"] = pull("history_raw_count", "validate_data_quality")
     clean_counts = pull("clean_counts", "transform_and_enrich") or {}
     dq_raw = pull("dq_raw_summary", "validate_data_quality") or {}
     dq_clean = pull("dq_clean_summary", "transform_and_enrich") or {}
@@ -160,12 +171,12 @@ def generate_pipeline_report(**context):
     path = os.path.join(OUTPUT_DIR, "pipeline_report_%s.txt" % run_stamp)
     lines = ["Presight ETL pipeline report", "run_id: %s" % context["run_id"],
              "execution_date: %s" % context["logical_date"].isoformat(), "", "Row counts (raw -> clean)"]
-    for name in ("projects", "employees", "transactions"):
-        lines.append("  %-13s %s -> %s" % (name, raw_counts.get(name), clean_counts.get(name)))
+    for name in ("projects", "employees", "transactions", "employees_salary_history"):
+        lines.append("  %-25s %s -> %s" % (name, raw_counts.get(name), clean_counts.get(name)))
     for title, summary in (("Data quality - raw stage", dq_raw), ("Data quality - clean stage", dq_clean)):
         lines += ["", title]
         for name, s in summary.items():
-            lines.append("  %-13s checks=%d passed=%d failed=%d blocking=%s" % (
+            lines.append("  %-25s checks=%d passed=%d failed=%d blocking=%s" % (
                 name, s["checks_run"], s["checks_passed"], s["checks_failed"], s["blocking_failures"] or "none"))
     lines += ["", "Files written"] + ["  %s" % f for f in files]
     os.makedirs(OUTPUT_DIR, exist_ok=True)

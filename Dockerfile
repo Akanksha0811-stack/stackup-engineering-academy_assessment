@@ -41,7 +41,7 @@ COPY solutions/submissions/Akanksha/04_infrastructure/dq_framework.py .
 COPY solutions/submissions/Akanksha/04_infrastructure/dq_config.yaml .
 
 # Source data (the events stream is excluded by .dockerignore - the ETL does not use it).
-COPY datasets/projects.csv datasets/employees.csv datasets/transactions.json /app/datasets/
+COPY datasets/projects.csv datasets/employees.csv datasets/transactions.json datasets/employees_salary_history.csv /app/datasets/
 
 RUN mkdir -p /app/outputs && chown -R etl:etl /app
 USER etl
