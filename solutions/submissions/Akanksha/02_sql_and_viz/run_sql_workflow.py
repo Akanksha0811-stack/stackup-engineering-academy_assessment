@@ -1,0 +1,158 @@
+"""
+Presight - run the complete SQL workflow end to end and VERIFY it.
+Author: Akanksha Shreya
+
+Executes solutions/submissions/Akanksha/01_foundations/data_model.sql statement by
+statement in a brand-new in-memory DuckDB (schema -> load -> SCD2 validation ->
+business questions Q1-Q6 -> query-optimisation section), then asserts the things the
+panel found broken:
+
+  * the file runs from start to finish with no error
+  * dim_employee has no inverted, overlapping or gapped validity periods
+  * a same-day change (EMP0084, 2025-03-02) yields one valid row, not an inverted one
+  * every current SCD2 salary equals employees.csv
+  * bridge_employee_project is populated
+  * missing transaction amounts are NULL + flagged, not zero
+  * the original and rewritten optimisation queries return identical results
+
+Prerequisite: the ETL has produced outputs/*_clean.csv
+    python solutions/submissions/Akanksha/01_foundations/etl_pipeline.py
+Run:
+    python solutions/submissions/Akanksha/02_sql_and_viz/run_sql_workflow.py
+Exit code 0 = everything passed. Results: outputs/results/Akanksha/02_sql_and_viz/
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import time
+from datetime import datetime
+
+import duckdb
+import pandas as pd
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def repo_root():
+    d = HERE
+    for _ in range(7):
+        if os.path.isdir(os.path.join(d, "datasets")):
+            return d
+        d = os.path.dirname(d)
+    return os.getcwd()
+
+
+ROOT = repo_root()
+SQL_FILE = os.path.join(ROOT, "solutions", "submissions", "Akanksha", "01_foundations", "data_model.sql")
+OUT_DIR = os.path.join(ROOT, "outputs", "results", "Akanksha", "02_sql_and_viz")
+
+CHECKS = []
+
+
+def check(name, ok, detail=""):
+    CHECKS.append({"check": name, "passed": bool(ok), "detail": str(detail)})
+    print("[%s] %s %s" % ("PASS" if ok else "FAIL", name, ("- " + str(detail)) if detail != "" else ""))
+
+
+def block(text, name):
+    m = re.search(r"--\s*BEGIN %s\s*\n(.*?)\n--\s*END %s" % (name, name), text, re.S)
+    return m.group(1).strip()
+
+
+def main():
+    os.chdir(ROOT)  # the SQL uses repo-relative paths
+    for f in ("projects_clean.csv", "employees_clean.csv", "transactions_clean.csv"):
+        if not os.path.exists(os.path.join("outputs", f)):
+            print("missing outputs/%s - run the ETL first (01_foundations/etl_pipeline.py)" % f)
+            return 2
+
+    sql = open(SQL_FILE, encoding="utf-8").read()
+    con = duckdb.connect(":memory:")
+    statements = con.extract_statements(sql)
+    results, started = [], time.time()
+    for i, stmt in enumerate(statements, 1):
+        text = stmt.query.strip()
+        try:
+            con.execute(stmt)
+            rows = con.fetchall() if con.description else []
+            cols = [d[0] for d in con.description] if con.description else []
+        except Exception as exc:
+            print("SQL FILE FAILED at statement %d:\n%s\n-> %s" % (i, text[:400], exc))
+            return 1
+        results.append({"n": i, "sql": " ".join(text.split())[:110], "rows": len(rows), "cols": cols, "head": rows[:5]})
+    check("data_model.sql runs start to finish on an empty database",
+          True, "%d statements in %.1fs" % (len(statements), time.time() - started))
+
+    q = lambda s: con.execute(s).fetchall()  # noqa: E731
+
+    # ---- SCD2 integrity
+    check("SCD2: no employee has two current rows", not q("SELECT 1 FROM dim_employee WHERE is_current GROUP BY employee_id HAVING COUNT(*)>1"))
+    check("SCD2: every employee has exactly one current row",
+          q("SELECT COUNT(DISTINCT employee_id) FROM dim_employee WHERE is_current")[0][0] == 1000)
+    check("SCD2: no inverted periods (valid_to < valid_from)", q("SELECT COUNT(*) FROM dim_employee WHERE valid_to < valid_from")[0][0] == 0)
+    check("SCD2: no overlapping periods", q("""SELECT COUNT(*) FROM dim_employee a JOIN dim_employee b
+        ON a.employee_id=b.employee_id AND a.employee_key<b.employee_key
+        WHERE a.valid_from<=b.valid_to AND b.valid_from<=a.valid_to""")[0][0] == 0)
+    check("SCD2: no gaps between consecutive versions", q("""SELECT COUNT(*) FROM (SELECT valid_to, LEAD(valid_from) OVER
+        (PARTITION BY employee_id ORDER BY valid_from) nf FROM dim_employee) WHERE nf IS NOT NULL AND nf <> valid_to + INTERVAL 1 DAY""")[0][0] == 0)
+
+    hist = pd.read_csv(os.path.join("datasets", "employees_salary_history.csv"))
+    emp = pd.read_csv(os.path.join("outputs", "employees_clean.csv"))
+    expected = hist.drop_duplicates(["employee_id", "effective_date"]).shape[0] + (~emp.employee_id.isin(hist.employee_id)).sum()
+    got = q("SELECT COUNT(*) FROM dim_employee")[0][0]
+    check("SCD2: version count = distinct (employee, effective_date) + employees without history", got == expected,
+          "dim_employee=%d expected=%d (same-day duplicates in source: %d)" % (got, expected, len(hist) - hist.drop_duplicates(["employee_id", "effective_date"]).shape[0]))
+
+    e84 = q("SELECT valid_from, valid_to, salary, level, is_current FROM dim_employee WHERE employee_id='EMP0084' ORDER BY valid_from DESC LIMIT 2")
+    check("Same-day change (EMP0084 on 2025-03-02) is one valid, non-inverted version",
+          len(e84) == 2 and e84[0][4] and e84[0][0] == pd.Timestamp("2025-03-02").date() and e84[1][1] < e84[0][0],
+          "latest version from %s salary %s (%s)" % (e84[0][0], e84[0][2], e84[0][3]))
+
+    mism = q("""SELECT d.employee_id, d.salary, e.salary FROM dim_employee d
+        JOIN read_csv_auto('outputs/employees_clean.csv') e USING (employee_id) WHERE d.is_current AND d.salary <> e.salary""")
+    check("SCD2: current-version salary equals employees.csv for every employee", not mism, "%d mismatches %s" % (len(mism), mism[:3]))
+
+    # ---- bridge
+    bridge = q("SELECT COUNT(*), COUNT(DISTINCT employee_key), COUNT(DISTINCT project_key) FROM bridge_employee_project")[0]
+    check("bridge_employee_project is populated", bridge[0] > 0, "%d rows, %d employees, %d projects" % bridge)
+    pm = q("SELECT COUNT(*) FROM bridge_employee_project WHERE role_on_project='Manager'")[0][0]
+    pm_expected = q("SELECT COUNT(DISTINCT (project_manager_id, project_id)) FROM read_csv_auto('outputs/projects_clean.csv') WHERE project_manager_id IS NOT NULL")[0][0]
+    check("every project manager appears in the bridge as 'Manager'", pm == pm_expected, "%d of %d" % (pm, pm_expected))
+
+    # ---- facts
+    fx = q("SELECT COUNT(*), SUM(CASE WHEN amount IS NULL THEN 1 ELSE 0 END), SUM(CASE WHEN is_amount_missing THEN 1 ELSE 0 END), SUM(CASE WHEN amount = 0 THEN 1 ELSE 0 END) FROM fact_transactions")[0]
+    check("fact_transactions loaded all rows", fx[0] == 50000, fx[0])
+    check("missing amounts are NULL and flagged (never zero)", fx[1] == fx[2] and fx[1] > 0 and fx[3] == 0,
+          "%d NULL amounts, %d flagged, %d zero amounts" % (fx[1], fx[2], fx[3]))
+    check("fact rows resolve to a project and a date", q("SELECT COUNT(*) FROM fact_transactions WHERE project_key IS NULL OR date_key IS NULL")[0][0] == 0)
+
+    # ---- optimisation section: both queries return the same rows
+    text = sql
+    a = sorted(map(str, q(block(text, "ORIGINAL_QUERY"))))
+    b = sorted(map(str, q(block(text, "REWRITTEN_QUERY"))))
+    check("Task 2.3: original and rewritten queries return identical results", a == b, "%d rows" % len(a))
+
+    # ---- business questions executed (Q1..Q6 are part of the script; report their row counts)
+    business = [r for r in results if r["sql"].upper().startswith(("SELECT", "WITH")) and r["rows"] >= 0]
+
+    os.makedirs(OUT_DIR, exist_ok=True)
+    with open(os.path.join(OUT_DIR, "sql_workflow_run.json"), "w", encoding="utf-8") as f:
+        json.dump({"run": datetime.now().isoformat(timespec="seconds"), "statements": len(statements),
+                   "checks": CHECKS, "all_passed": all(c["passed"] for c in CHECKS)}, f, indent=2)
+    with open(os.path.join(OUT_DIR, "sql_workflow_results.txt"), "w", encoding="utf-8") as f:
+        f.write("Statement-by-statement results of data_model.sql (%s)\n\n" % datetime.now().isoformat(timespec="seconds"))
+        for r in business:
+            f.write("#%d %s\n   rows=%d cols=%s\n" % (r["n"], r["sql"], r["rows"], r["cols"]))
+            for row in r["head"]:
+                f.write("   %s\n" % (tuple(str(v) for v in row),))
+            f.write("\n")
+    failed = [c for c in CHECKS if not c["passed"]]
+    print("\n%d/%d checks passed" % (len(CHECKS) - len(failed), len(CHECKS)))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
