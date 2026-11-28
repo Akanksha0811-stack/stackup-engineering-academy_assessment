@@ -1,23 +1,28 @@
 {
-  "topic": "presight.project.events",
-  "total_consumed": 99997,
-  "unique_projects_seen": 500,
-  "event_type_breakdown": {
-    "login": 25072,
-    "task_created": 12153,
-    "project_status_change": 7999,
-    "document_uploaded": 6149,
-    "meeting_scheduled": 4070,
-    "logout": 19800,
-    "budget_updated": 2978,
-    "approval_granted": 1482,
-    "task_completed": 10055,
-    "comment_added": 3903,
-    "escalation_resolved": 1933,
-    "escalation_raised": 1969,
-    "approval_requested": 1962,
-    "approval_rejected": 291,
-    "milestone_reached": 181
+  "run_timestamp": "2026-11-28T19:10:35.152403+00:00",
+  "source_file": "events_2025_01.jsonl",
+  "total_messages_consumed": 8333,
+  "expected_messages": 8333,
+  "count_per_event_type": {
+    "login": 2121,
+    "logout": 1623,
+    "task_created": 983,
+    "task_completed": 849,
+    "project_status_change": 648,
+    "document_uploaded": 524,
+    "meeting_scheduled": 333,
+    "comment_added": 325,
+    "budget_updated": 252,
+    "escalation_raised": 178,
+    "approval_requested": 161,
+    "escalation_resolved": 158,
+    "approval_granted": 136,
+    "approval_rejected": 26,
+    "milestone_reached": 16
   },
-  "consumed_at": "2026-08-22T22:11:20.418491"
+  "critical_escalations_forwarded": 14,
+  "critical_messages_confirmed_on_broker": 14,
+  "throughput_msgs_per_sec": 19.2,
+  "consume_seconds": 433.2,
+  "note": "throughput is bounded by the producer's sleep between messages (brief: 50 ms => about 20 msg/s), not by the broker"
 }
