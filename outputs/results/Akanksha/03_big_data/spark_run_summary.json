@@ -1,0 +1,45 @@
+{
+  "run_timestamp": "2026-11-28T19:32:15",
+  "spark_version": "4.3.0",
+  "session_timezone": "UTC",
+  "writer": "native",
+  "events_processed": 99996,
+  "total_seconds": 55.73,
+  "events_per_second": 1794.3,
+  "per_step_seconds": {
+    "load_and_validate": 15.31,
+    "project_activity_summary": 3.74,
+    "user_activity_summary": 2.01,
+    "escalation_log": 16.3,
+    "daily_event_volume": 6.7,
+    "peak_usage_analysis": 1.51
+  },
+  "rows_written": {
+    "project_activity_summary": 500,
+    "user_activity_summary": 960,
+    "escalation_log": 1969,
+    "daily_event_volume": 5077,
+    "peak_usage_analysis": 20
+  },
+  "escalation_matching": {
+    "raised": 1969,
+    "resolution_events": 1933,
+    "escalations_closed": 1098,
+    "escalations_open": 871,
+    "unmatched_resolution_events": 835,
+    "distinct_resolutions_used": 1098,
+    "negative_durations": 0
+  },
+  "partitions": {
+    "daily_partitions": 365,
+    "first_date": "2025-01-01",
+    "last_date": "2025-12-31",
+    "partitions_outside_expected_year": 0,
+    "severity_partitions": [
+      "Critical",
+      "High",
+      "Low",
+      "Medium"
+    ]
+  }
+}
