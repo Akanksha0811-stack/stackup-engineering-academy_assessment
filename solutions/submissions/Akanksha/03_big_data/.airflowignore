@@ -1,0 +1,3 @@
+# Files in this folder that Airflow must not try to parse as DAGs
+spark_pipeline\.py
+kafka_streaming\.py

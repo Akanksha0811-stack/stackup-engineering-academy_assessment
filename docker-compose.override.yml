@@ -1,0 +1,32 @@
+# Presight - compose override (merged automatically with docker-compose.yml)
+#
+#   docker compose run --rm etl                 # Task 4.1 bonus: the containerised ETL
+#   docker compose up -d                        # Kafka, Airflow, Postgres - with MY DAG mounted
+#
+# Airflow: docker-compose.yml mounts ./starter_files at /opt/airflow/dags (read-only starter
+# code that must stay untouched). Compose merges volumes by container path, so the entry below
+# REPLACES that mount with this submission's 03_big_data folder - nothing is copied into, or
+# written back to, starter_files/. The ETL and DQ framework are mounted read-only so the DAG
+# runs the very same code as the standalone pipeline and the Docker image.
+
+services:
+  etl:
+    build: .
+    image: presight-etl
+    environment:
+      DATA_DIR: /app/datasets
+      OUTPUT_DIR: /app/outputs
+    volumes:
+      - ./outputs:/app/outputs
+
+  airflow-webserver:
+    volumes:
+      - ./solutions/submissions/Akanksha/03_big_data:/opt/airflow/dags:ro
+      - ./solutions/submissions/Akanksha/01_foundations:/opt/airflow/etl_lib:ro
+      - ./solutions/submissions/Akanksha/04_infrastructure:/opt/airflow/dq_lib:ro
+
+  airflow-scheduler:
+    volumes:
+      - ./solutions/submissions/Akanksha/03_big_data:/opt/airflow/dags:ro
+      - ./solutions/submissions/Akanksha/01_foundations:/opt/airflow/etl_lib:ro
+      - ./solutions/submissions/Akanksha/04_infrastructure:/opt/airflow/dq_lib:ro
