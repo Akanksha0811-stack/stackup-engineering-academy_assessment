@@ -75,6 +75,7 @@ def main():
     results, started = [], time.time()
     for i, stmt in enumerate(statements, 1):
         text = stmt.query.strip()
+        text = re.sub(r"^(?:\s*--[^\n]*\n)+", "", text).strip()  # drop leading comment lines so SELECTs are recognised
         try:
             con.execute(stmt)
             rows = con.fetchall() if con.description else []
