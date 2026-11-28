@@ -1,0 +1,203 @@
+"""
+Tests proving the data-quality gate CAN FAIL and DOES stop the pipeline.
+
+Run from the repo root:
+    python -m pytest solutions/submissions/Akanksha/tests -v
+"""
+import copy
+import os
+import shutil
+import sys
+
+import pandas as pd
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SUB = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(SUB, "04_infrastructure"))
+sys.path.insert(0, os.path.join(SUB, "01_foundations"))
+
+import dq_framework as dq  # noqa: E402
+import etl_pipeline as etl  # noqa: E402
+
+REPO = etl._default_base_dir()
+DATASETS = os.path.join(REPO, "datasets")
+
+
+@pytest.fixture(scope="module")
+def raw_tables():
+    return {
+        "projects": etl.load_projects(os.path.join(DATASETS, "projects.csv")),
+        "employees": etl.load_employees(os.path.join(DATASETS, "employees.csv")),
+        "transactions": etl.load_transactions(os.path.join(DATASETS, "transactions.json")),
+    }
+
+
+@pytest.fixture(scope="module")
+def clean_tables(raw_tables):
+    projects = etl.transform_projects(raw_tables["projects"])
+    employees = etl.clean_employees(raw_tables["employees"])
+    transactions = etl.enrich_transactions(raw_tables["transactions"], projects, employees)
+    return {"projects": projects, "employees": employees, "transactions": transactions}
+
+
+@pytest.fixture
+def cfg():
+    return dq.load_config()
+
+
+def mutated(tables, name, fn):
+    out = {k: v.copy() for k, v in tables.items()}
+    fn(out[name])
+    return out
+
+
+# ---------------------------------------------------------------- happy paths
+def test_real_clean_data_passes_gate(clean_tables, cfg):
+    results = dq.run_all(clean_tables, stage="clean", config=cfg, enforce=True)
+    assert all(r["gate_passed"] for r in results.values())
+
+
+def test_real_raw_data_passes_raw_gate_but_reports_issues(raw_tables, cfg):
+    results = dq.run_all(raw_tables, stage="raw", config=cfg, enforce=True)
+    emp = results["employees"]["results"]
+    assert emp["validity_date"]["status"] == "FAIL"          # the 8 sentinel hire dates are *detected*
+    assert emp["validity_numeric"]["status"] == "FAIL"       # -1 years_experience
+    assert emp["consistency"]["status"] == "FAIL"            # salary vs level
+    assert results["employees"]["gate_passed"]               # ...but profiling does not block raw
+
+
+def test_result_format_matches_spec(clean_tables, cfg):
+    res = dq.run_data_quality_checks(clean_tables["projects"], "projects", tables=clean_tables, config=cfg)
+    assert {"dataset_name", "checks_run", "checks_passed", "checks_failed", "results"} <= set(res)
+    assert res["checks_run"] == res["checks_passed"] + res["checks_failed"]
+    required = {"completeness", "uniqueness", "validity_numeric", "validity_date",
+                "consistency", "referential_integrity"}
+    assert required <= set(res["results"])
+    assert {"status", "details"} <= set(res["results"]["completeness"])
+    assert "failed_columns" in res["results"]["completeness"]
+
+
+# ---------------------------------------------------------------- the gate must be able to fail
+def test_duplicate_primary_key_blocks_even_at_raw(raw_tables, cfg):
+    bad = mutated(raw_tables, "projects", lambda d: d.__setitem__("project_id", d["project_id"].where(d.index != 1, d.loc[0, "project_id"])))
+    with pytest.raises(dq.DataQualityGateError, match="projects.uniqueness"):
+        dq.run_all(bad, stage="raw", config=cfg)
+
+
+def test_key_column_completeness_below_80pct_blocks(raw_tables, cfg):
+    def wipe(d):
+        d.loc[d.index[: int(len(d) * 0.3)], "amount"] = None
+    bad = mutated(raw_tables, "transactions", wipe)
+    with pytest.raises(dq.DataQualityGateError, match="transactions.completeness"):
+        dq.run_all(bad, stage="raw", config=cfg)
+
+
+def test_orphan_foreign_key_blocks(raw_tables, cfg):
+    bad = mutated(raw_tables, "transactions", lambda d: d.__setitem__("project_id", d["project_id"].where(d.index != 5, "PRJ9999")))
+    with pytest.raises(dq.DataQualityGateError, match="referential_integrity"):
+        dq.run_all(bad, stage="raw", config=cfg)
+
+
+def test_negative_amount_blocks_clean_stage(clean_tables, cfg):
+    bad = mutated(clean_tables, "transactions", lambda d: d.__setitem__("amount", d["amount"].where(d.index != 3, -50)))
+    with pytest.raises(dq.DataQualityGateError, match="validity_numeric"):
+        dq.run_all(bad, stage="clean", config=cfg)
+
+
+def test_start_after_end_blocks_clean_stage(clean_tables, cfg):
+    def flip(d):
+        i = d.index[d["end_date"].notna() & d["start_date"].notna()][0]
+        d.loc[i, "start_date"] = d.loc[i, "end_date"] + pd.Timedelta(days=10)
+    bad = mutated(clean_tables, "projects", flip)
+    with pytest.raises(dq.DataQualityGateError, match="consistency"):
+        dq.run_all(bad, stage="clean", config=cfg)
+
+
+def test_unflagged_salary_level_mismatch_blocks_clean_stage(clean_tables, cfg):
+    def bump(d):
+        i = d.index[(d["level"] == "Junior") & (~d["salary_anomaly"])][0]
+        d.loc[i, "salary"] = 60000
+    bad = mutated(clean_tables, "employees", bump)
+    with pytest.raises(dq.DataQualityGateError, match="salary_matches_level"):
+        dq.run_all(bad, stage="clean", config=cfg)
+
+
+def test_warning_only_checks_never_block(clean_tables, cfg):
+    res = dq.run_data_quality_checks(clean_tables["transactions"], "transactions", tables=clean_tables, config=cfg)
+    assert res["results"]["outlier"]["status"] == "FAIL"
+    assert "outlier" not in res["blocking_failures"]
+
+
+def test_crashing_check_is_a_blocking_failure_not_a_silent_pass(clean_tables, cfg):
+    bad = mutated(clean_tables, "projects", lambda d: d.drop(columns=["budget"], inplace=True))
+    res = dq.run_data_quality_checks(bad["projects"], "projects", tables=bad, config=cfg)
+    assert res["results"]["validity_numeric"]["status"] == "FAIL"
+    assert "validity_numeric" in res["blocking_failures"]
+
+
+def test_failures_log_a_warning(clean_tables, cfg, caplog):
+    with caplog.at_level("WARNING", logger="dq_framework"):
+        dq.run_data_quality_checks(clean_tables["transactions"], "transactions", tables=clean_tables, config=cfg)
+    assert any("DQ FAIL" in r.message and "outlier" in r.message for r in caplog.records)
+
+
+# ---------------------------------------------------------------- extensibility: no code changes
+def test_new_rule_added_by_config_only(clean_tables, cfg):
+    cfg2 = copy.deepcopy(cfg)
+    cfg2["datasets"]["projects"].setdefault("custom_rules", []).append(
+        {"name": "no_project_over_1m_budget", "violation_expr": "budget > 1000000", "blocking": True})
+    with pytest.raises(dq.DataQualityGateError, match="no_project_over_1m_budget"):
+        dq.run_all(clean_tables, stage="clean", config=cfg2)
+
+
+def test_threshold_change_by_config_only(clean_tables, cfg):
+    cfg2 = copy.deepcopy(cfg)
+    cfg2["datasets"]["employees"]["numeric_ranges"]["salary"]["max"] = 40000
+    with pytest.raises(dq.DataQualityGateError, match="employees.validity_numeric"):
+        dq.run_all(clean_tables, stage="clean", config=cfg2)
+
+
+def test_new_check_type_is_one_registered_function(clean_tables, cfg):
+    @dq.register_check("always_fails_demo", "demo_key")
+    def _demo(df, c, ctx):
+        return {"status": "FAIL", "details": "demo", "message": "demo"}
+    try:
+        cfg2 = copy.deepcopy(cfg)
+        cfg2["datasets"]["projects"]["demo_key"] = True
+        cfg2["stages"]["clean"]["blocking_checks"].append("always_fails_demo")
+        with pytest.raises(dq.DataQualityGateError, match="always_fails_demo"):
+            dq.run_all(clean_tables, stage="clean", config=cfg2)
+    finally:
+        dq.CHECK_REGISTRY.pop("always_fails_demo")
+
+
+# ---------------------------------------------------------------- end to end: the pipeline really stops
+def test_pipeline_aborts_and_writes_nothing_when_data_is_bad(tmp_path, monkeypatch):
+    data = tmp_path / "datasets"
+    out = tmp_path / "outputs"
+    data.mkdir()
+    for name in ("projects.csv", "employees.csv", "transactions.json"):
+        shutil.copy(os.path.join(DATASETS, name), data / name)
+    projects = pd.read_csv(data / "projects.csv")
+    projects.loc[0, "project_id"] = projects.loc[1, "project_id"]          # duplicate PK
+    projects.to_csv(data / "projects.csv", index=False)
+
+    monkeypatch.setattr(etl, "DATA_DIR", str(data))
+    monkeypatch.setattr(etl, "OUTPUT_DIR", str(out))
+    with pytest.raises(dq.DataQualityGateError):
+        etl.run_pipeline()
+    assert not (out / "projects_clean.csv").exists()
+    assert not (out / "transactions_clean.csv").exists()
+    assert (out / "dq_report_projects_raw.md").exists()                  # the reason is on disk
+
+
+def test_pipeline_runs_clean_and_flags_missing_amounts(tmp_path, monkeypatch):
+    monkeypatch.setattr(etl, "DATA_DIR", DATASETS)
+    monkeypatch.setattr(etl, "OUTPUT_DIR", str(tmp_path))
+    etl.run_pipeline()
+    txn = pd.read_csv(tmp_path / "transactions_clean.csv")
+    assert len(txn) == 50000
+    assert txn["is_amount_missing"].sum() == txn["amount_aed"].isna().sum() > 0   # not zero-filled
+    assert (txn["amount_aed"] == 0).sum() == 0
+    assert (tmp_path / "dq_report_employees.md").exists()

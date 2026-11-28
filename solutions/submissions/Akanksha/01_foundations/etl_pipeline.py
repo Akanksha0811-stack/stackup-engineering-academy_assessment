@@ -32,10 +32,13 @@ OUTPUT
   Cleaned CSVs and a summary report written to: outputs/
 """
 
+from __future__ import annotations
+
 import pandas as pd
 import numpy as np
 import json
 import os
+import sys
 import logging
 from datetime import datetime
 
@@ -47,10 +50,40 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # ── Paths ──────────────────────────────────────────────────────────────────────
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
-DATA_DIR = os.path.join(BASE_DIR, "datasets")
-OUTPUT_DIR = os.path.join(BASE_DIR, "outputs")
-os.makedirs(OUTPUT_DIR, exist_ok=True)
+# DATA_DIR / OUTPUT_DIR come from the environment (Docker, Airflow) and fall back
+# to the repository's datasets/ and outputs/ folders when run directly.
+def _default_base_dir() -> str:
+    d = os.path.dirname(os.path.abspath(__file__))
+    for _ in range(7):
+        if os.path.isdir(os.path.join(d, "datasets")):
+            return d
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    return os.getcwd()
+
+
+BASE_DIR = _default_base_dir()
+DATA_DIR = os.environ.get("DATA_DIR", os.path.join(BASE_DIR, "datasets"))
+OUTPUT_DIR = os.environ.get("OUTPUT_DIR", os.path.join(BASE_DIR, "outputs"))
+
+# ── Data-quality framework (04_infrastructure/dq_framework.py + dq_config.yaml) ──
+# Located next to this file in the container, or in ../04_infrastructure in the repo.
+def _import_dq_framework():
+    here = os.path.dirname(os.path.abspath(__file__))
+    for candidate in (os.environ.get("DQ_FRAMEWORK_DIR"), here,
+                      os.path.join(here, "..", "04_infrastructure"), "/opt/airflow/dq_lib"):
+        if candidate and os.path.isfile(os.path.join(candidate, "dq_framework.py")):
+            if candidate not in sys.path:
+                sys.path.insert(0, candidate)
+            import dq_framework
+            return dq_framework
+    raise ImportError("dq_framework.py not found; set DQ_FRAMEWORK_DIR")
+
+
+dq = _import_dq_framework()
+DataQualityGateError = dq.DataQualityGateError
 
 
 # ==============================================================================
@@ -94,6 +127,7 @@ def transform_projects(df: pd.DataFrame) -> pd.DataFrame:
       - Return the transformed DataFrame
     """
     logger.info("Transforming projects data...")
+    df = df.copy()
 
     # Status mapping
     status_map = {
@@ -104,12 +138,20 @@ def transform_projects(df: pd.DataFrame) -> pd.DataFrame:
     }
 
     df['status'] = df['status'].str.strip().str.title()
+    # The brief says to replace missing budget/actual_cost with 0. We do that, but we
+    # never hide it: each replacement is flagged so consumers can exclude the rows,
+    # and metrics that would be meaningless with a fake 0 stay null.
+    df['budget_was_missing'] = df['budget'].isna()
+    df['actual_cost_was_missing'] = df['actual_cost'].isna()
+    logger.info("Projects with missing budget: %d, missing actual_cost: %d (replaced by 0 and flagged)",
+                df['budget_was_missing'].sum(), df['actual_cost_was_missing'].sum())
     df[['budget', 'actual_cost']] = df[['budget', 'actual_cost']].fillna(0)
     df['status_category'] = df['status'].map(status_map)
+    known = ~(df['budget_was_missing'] | df['actual_cost_was_missing']) & (df['budget'] > 0)
     df['budget_utilisation_pct'] = np.where(
-        df['budget'] == 0,
-        0,
-        (df['actual_cost'] / df['budget']) * 100
+        known,
+        (df['actual_cost'] / df['budget'].where(df['budget'] > 0, np.nan)) * 100,
+        np.nan
     )
     conditions = [
         (df['priority'] == 'Critical') | (df['is_over_budget'] == True),
@@ -162,28 +204,42 @@ def clean_employees(df: pd.DataFrame) -> pd.DataFrame:
     HINT: Look carefully at every column. Some issues are subtle.
     """
     logger.info("Cleaning employees data...")
+    df = df.copy()
 
     # Issue 1: Missing emails — 10 rows have null email values.
-    # Fix: replace with a placeholder so downstream joins/reports don't break on NaN.
+    # Fix: replace with a placeholder so downstream joins/reports don't break on NaN,
+    # and flag the row so the placeholder is never mistaken for a real address.
     missing_email = df['email'].isna()
+    df['email_was_missing'] = missing_email
     logger.info(f"Missing emails: {missing_email.sum()}")
     df.loc[missing_email, 'email'] = 'unknown@presight.ai'
 
     # Issue 2: Invalid hire_date values — 8 rows contain sentinel garbage
     # ("-999" or "99999-01-01") instead of a real date.
     # Fix: convert to proper datetime, coercing invalid values to NaT (null)
-    # rather than guessing a fake date.
-    df['hire_date'] = pd.to_datetime(df['hire_date'], errors='coerce')
-    invalid_dates = df['hire_date'].isna()
-    logger.info(f"Invalid hire_date values converted to null: {invalid_dates.sum()}")
+    # rather than guessing a fake date; the original problem is flagged.
+    parsed_hire = pd.to_datetime(df['hire_date'], errors='coerce')
+    df['hire_date_was_invalid'] = df['hire_date'].notna() & parsed_hire.isna()
+    df['hire_date'] = parsed_hire
+    logger.info(f"Invalid hire_date values converted to null: {df['hire_date_was_invalid'].sum()}")
 
     # Issue 3: Invalid years_experience — 5 rows have a value of -1,
     # which is impossible (negative work experience). This looks like a
     # sentinel for "unknown" rather than a real measurement.
-    # Fix: convert to null rather than guessing a fabricated value.
+    # Fix: convert to null rather than guessing a fabricated value (and flag it).
     invalid_experience = df['years_experience'] < 0
+    df['years_experience_was_invalid'] = invalid_experience
     logger.info(f"Invalid years_experience values converted to null: {invalid_experience.sum()}")
     df.loc[invalid_experience, 'years_experience'] = np.nan
+
+    # Issue 5: An employee listed as their own manager (impossible hierarchy).
+    # Fix: blank the manager rather than invent one, and flag it. (manager_id
+    # 'EMP0000' is NOT treated as an error: it is the org-root sentinel used by 5
+    # senior records and is explicitly exempted in dq_config.yaml.)
+    self_managed = df['manager_id'].notna() & (df['manager_id'] == df['employee_id'])
+    df['manager_id_was_invalid'] = self_managed
+    logger.info(f"Employees who were their own manager, manager blanked: {self_managed.sum()}")
+    df.loc[self_managed, 'manager_id'] = np.nan
 
     # Issue 4: Salary/level mismatch — 3 Junior-level employees have salaries
     # far outside the normal Junior range (detected via IQR outlier bounds
@@ -220,23 +276,22 @@ def load_transactions(filepath: str) -> pd.DataFrame:
     """
     logger.info("Loading transactions data...")
 
-    logger.info("Loading transactions data...")
-
     df = pd.read_json(filepath)
     df['transaction_date'] = pd.to_datetime(df['transaction_date'])
 
     # Null handling decisions (documented per task requirement):
-    # - amount: 740 nulls -> fill with 0.0. A transaction with no recorded
-    #   amount is treated as zero-value rather than dropped, so it still
-    #   appears in counts/audits but doesn't distort sum/average calculations.
-    # - approved_by: 2,444 nulls -> left as null (NOT fabricated). A missing
+    # - amount: nulls are KEPT as null and flagged in `is_amount_missing`.
+    #   Earlier versions filled them with 0.0, which silently dragged down every
+    #   average and hid the problem. A null is "unknown"; sums/averages skip it, and
+    #   the flag lets any consumer count or exclude the affected rows explicitly.
+    # - approved_by: nulls -> left as null (NOT fabricated). A missing
     #   approver is a real business state ("not yet approved"), not missing
     #   data to be guessed. enrich_transactions() will derive an is_approved
     #   boolean flag from this for easy filtering downstream.
-    df['amount'] = df['amount'].fillna(0.0)
+    df['is_amount_missing'] = df['amount'].isna()
 
     logger.info(f"Loaded {len(df)} transaction records")
-    logger.info(f"Null amounts filled with 0.0: {(df['amount'] == 0.0).sum()}")
+    logger.info(f"Transactions with missing amount (kept null, flagged): {df['is_amount_missing'].sum()}")
     logger.info(f"Transactions with no approver: {df['approved_by'].isna().sum()}")
 
     return df
@@ -258,8 +313,9 @@ def enrich_transactions(
       - Return the enriched DataFrame
     """
     logger.info("Enriching transactions...")
+    rows_before = len(transactions)
 
-        # Join project context (project_name, department) via project_id.
+    # Join project context (project_name, department) via project_id.
     # Using how='left' + explicit `on=` so every transaction is preserved
     # even if a project_id somehow doesn't match (shouldn't happen, but
     # left join is the safe default for enrichment rather than dropping data).
@@ -280,9 +336,13 @@ def enrich_transactions(
         on='approved_by',
         how='left'
     )
+    assert len(transactions) == rows_before, "enrichment joins duplicated or dropped transaction rows"
 
     transactions['is_approved'] = transactions['approved_by'].notna()
-    transactions['amount_aed'] = transactions['amount'].astype(float).fillna(0.0)
+    # amount_aed = amount as float. Missing amounts stay NaN (see load_transactions):
+    # the brief suggests 0.0, but a zero would bias every average, so the
+    # is_amount_missing flag carries the information instead.
+    transactions['amount_aed'] = transactions['amount'].astype(float)
     transactions['transaction_year_month'] = transactions['transaction_date'].dt.to_period('M').astype(str)
 
     logger.info(f"Enriched {len(transactions)} transactions")
@@ -292,11 +352,16 @@ def enrich_transactions(
     return transactions
 
 
-def write_outputs(projects: pd.DataFrame, employees: pd.DataFrame, transactions: pd.DataFrame, elapsed_seconds: float = None):
+def write_outputs(projects: pd.DataFrame, employees: pd.DataFrame, transactions: pd.DataFrame,
+                  elapsed_seconds: float = None, dq_summaries: dict = None, raw_counts: dict = None) -> list:
     """
-    ...
+    Write the clean CSVs and pipeline_summary.txt to OUTPUT_DIR; return the list of files written.
+
+    Every figure in the summary is computed from the data being written, so the
+    summary can never disagree with the outputs.
     """
     logger.info("Writing outputs...")
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
 
     projects.to_csv(os.path.join(OUTPUT_DIR, "projects_clean.csv"), index=False)
     employees.to_csv(os.path.join(OUTPUT_DIR, "employees_clean.csv"), index=False)
@@ -305,62 +370,80 @@ def write_outputs(projects: pd.DataFrame, employees: pd.DataFrame, transactions:
     logger.info(f"Wrote employees_clean.csv ({len(employees)} rows)")
     logger.info(f"Wrote transactions_clean.csv ({len(transactions)} rows)")
 
+    def n(frame, col):
+        return int(frame[col].sum()) if col in frame.columns else 0
+
+    raw_counts = raw_counts or {}
     summary_path = os.path.join(OUTPUT_DIR, "pipeline_summary.txt")
-    with open(summary_path, "w") as f:
+    with open(summary_path, "w", encoding="utf-8") as f:
         f.write(f"Pipeline run timestamp: {datetime.now().isoformat()}\n")
-        f.write(f"Pipeline execution time: {elapsed_seconds:.2f} seconds\n" if elapsed_seconds else "")
-        f.write("\n--- Row counts ---\n")
-        f.write(f"projects_clean.csv:     {len(projects)} rows\n")
-        f.write(f"employees_clean.csv:    {len(employees)} rows\n")
-        f.write(f"transactions_clean.csv: {len(transactions)} rows\n")
-        f.write("\n--- Data quality decisions ---\n")
-        f.write("- projects.budget/actual_cost nulls filled with 0\n")
-        f.write("- employees.email nulls (10) filled with placeholder 'unknown@presight.ai'\n")
-        f.write("- employees.hire_date invalid values (8: '-999'/'99999-01-01') converted to null\n")
-        f.write("- employees.years_experience invalid values (5: -1 sentinel) converted to null\n")
-        f.write("- employees.salary anomalies (3 Junior-level outliers) flagged via salary_anomaly column, not overwritten\n")
-        f.write("- transactions.amount nulls (740) filled with 0.0\n")
-        f.write("- transactions.approved_by nulls (2,444) left as null; is_approved boolean derived instead\n")
-    logger.info(f"Wrote pipeline_summary.txt")
+        if elapsed_seconds:
+            f.write(f"Pipeline execution time: {elapsed_seconds:.2f} seconds (target < 30s)\n")
+        f.write("\n--- Row counts (raw -> clean) ---\n")
+        for name, clean in (("projects", projects), ("employees", employees), ("transactions", transactions)):
+            f.write(f"{name + '_clean.csv:':<25}{raw_counts.get(name, len(clean))} -> {len(clean)} rows\n")
+        f.write("\n--- Data quality decisions (counts computed from this run) ---\n")
+        f.write(f"- projects.budget nulls ({n(projects, 'budget_was_missing')}) and actual_cost nulls "
+                f"({n(projects, 'actual_cost_was_missing')}) replaced with 0 per the brief, FLAGGED in "
+                "budget_was_missing / actual_cost_was_missing; derived utilisation % left null for those rows\n")
+        f.write(f"- employees.email nulls ({n(employees, 'email_was_missing')}) filled with placeholder "
+                "'unknown@presight.ai', flagged in email_was_missing\n")
+        f.write(f"- employees.hire_date invalid values ({n(employees, 'hire_date_was_invalid')}: '-999' / "
+                "'99999-01-01') set to null, flagged in hire_date_was_invalid\n")
+        f.write(f"- employees.years_experience invalid values ({n(employees, 'years_experience_was_invalid')}: -1 sentinel) "
+                "set to null, flagged in years_experience_was_invalid\n")
+        f.write(f"- employees with manager_id equal to their own id ({n(employees, 'manager_id_was_invalid')}) "
+                "had manager blanked, flagged in manager_id_was_invalid\n")
+        f.write(f"- employees.salary anomalies ({n(employees, 'salary_anomaly')} outliers vs their level) flagged "
+                "via salary_anomaly, NOT overwritten\n")
+        f.write(f"- transactions.amount nulls ({n(transactions, 'is_amount_missing')}) kept NULL and flagged in "
+                "is_amount_missing (NOT zero-filled, so averages are not biased)\n")
+        f.write(f"- transactions.approved_by nulls ({int((~transactions['is_approved']).sum())}) left as null; "
+                "is_approved boolean derived instead\n")
+        if dq_summaries:
+            f.write("\n--- Data quality gate ---\n")
+            for stage, results in dq_summaries.items():
+                for ds, r in results.items():
+                    state = "PASS" if r["gate_passed"] else "BLOCKED"
+                    f.write(f"[{stage:<5}] {ds:<13} checks={r['checks_run']} passed={r['checks_passed']} "
+                            f"failed={r['checks_failed']} gate={state}\n")
+    logger.info("Wrote pipeline_summary.txt")
+    return [os.path.join(OUTPUT_DIR, p) for p in
+            ("projects_clean.csv", "employees_clean.csv", "transactions_clean.csv", "pipeline_summary.txt")]
 
 
 # ==============================================================================
-# TASK 4.3 — Data quality check framework
+# TASK 4.3 — Data quality checks (config-driven; see 04_infrastructure/)
 # ==============================================================================
 
-def run_data_quality_checks(df: pd.DataFrame, dataset_name: str) -> dict:
+def run_data_quality_checks(df: pd.DataFrame, dataset_name: str, tables: dict = None,
+                            stage: str = "clean", config: dict = None) -> dict:
     """
-    Run a suite of data quality checks on a DataFrame.
+    Run the configured data-quality checks on one dataset.
 
-    Implement AT LEAST the following checks:
-      1. Completeness   — what % of values are non-null per column?
-      2. Uniqueness     — are primary key columns unique?
-      3. Validity       — do numeric columns fall within expected ranges?
-      4. Consistency    — do date columns follow logical ordering (start < end)?
-      5. Referential integrity — do foreign keys exist in the referenced table?
-                                 (implement this in the pipeline function below)
+    This is a thin wrapper over dq_framework.run_data_quality_checks so that the
+    ETL and the Airflow DAG share ONE implementation. Rules and thresholds live in
+    04_infrastructure/dq_config.yaml; adding a test case never touches this code.
 
-    TODO:
-      - Run each check
-      - Return a dict with check name → result (pass/fail + details)
-      - Log a warning for any failed check
+    Checks (completeness, uniqueness, numeric/date validity, consistency,
+    referential integrity + distribution/freshness/outlier) log a WARNING when
+    they fail. Returns the spec-format dict: dataset_name, checks_run,
+    checks_passed, checks_failed, results{check: {status, details, ...}}.
     """
-    logger.info(f"Running data quality checks on: {dataset_name}")
+    return dq.run_data_quality_checks(df, dataset_name, tables=tables, config=config, stage=stage)
 
-    results = {}
 
-    # Check 1: Completeness
-    # YOUR CODE HERE
+def run_dq_gate(tables: dict, stage: str, write_reports: bool = True, config: dict = None) -> dict:
+    """
+    Run the DQ checks on every dataset and ENFORCE the gate.
 
-    # Check 2: Uniqueness
-    # YOUR CODE HERE
-
-    # Check 3: Validity
-    # YOUR CODE HERE
-
-    # Check 4: Consistency
-    # YOUR CODE HERE
-
+    Raises DataQualityGateError (a ValueError) when any blocking check fails, which
+    stops the pipeline before anything is written. Reports are written first so the
+    reason for a failure is always on disk.
+    """
+    results = dq.run_all(tables, stage=stage, config=config,
+                         report_dir=OUTPUT_DIR if write_reports else None, enforce=False)
+    dq.enforce_gate(results)
     return results
 
 
@@ -371,7 +454,10 @@ def run_data_quality_checks(df: pd.DataFrame, dataset_name: str) -> dict:
 def run_pipeline():
     """
     Orchestrates the full ETL pipeline end to end.
-    Call each function in the correct order.
+
+    load -> DQ gate on RAW data -> clean/enrich -> DQ gate on CLEAN data -> write.
+    Either gate raising DataQualityGateError aborts the run before outputs are
+    written (the container / process then exits non-zero).
     """
     import time
     start_time = time.time()
@@ -384,31 +470,37 @@ def run_pipeline():
     raw_projects      = load_projects(os.path.join(DATA_DIR, "projects.csv"))
     raw_employees     = load_employees(os.path.join(DATA_DIR, "employees.csv"))
     raw_transactions  = load_transactions(os.path.join(DATA_DIR, "transactions.json"))
+    raw_counts = {"projects": len(raw_projects), "employees": len(raw_employees),
+                  "transactions": len(raw_transactions)}
 
-    # Step 2: Clean
+    # Step 2: DQ gate on the RAW extract (structural problems stop the run here;
+    # content problems are profiled into outputs/dq_report_<dataset>_raw.md)
+    dq_raw = run_dq_gate({"projects": raw_projects, "employees": raw_employees,
+                          "transactions": raw_transactions}, stage="raw")
+
+    # Step 3: Clean
     clean_projects    = transform_projects(raw_projects)
     clean_emp         = clean_employees(raw_employees)
 
-    # Step 3: Enrich
+    # Step 4: Enrich
     enriched_txn      = enrich_transactions(raw_transactions, clean_projects, clean_emp)
 
-    # Step 4: Data quality checks
-    dq_projects       = run_data_quality_checks(clean_projects, "projects")
-    dq_employees      = run_data_quality_checks(clean_emp, "employees")
-    dq_transactions   = run_data_quality_checks(enriched_txn, "transactions")
+    # Step 5: DQ gate on the CLEAN data - everything the cleaning step should have
+    # fixed must now pass, otherwise nothing is written.
+    dq_clean = run_dq_gate({"projects": clean_projects, "employees": clean_emp,
+                            "transactions": enriched_txn}, stage="clean")
 
-    logger.info("DQ Results — Projects:     %s", dq_projects)
-    logger.info("DQ Results — Employees:    %s", dq_employees)
-    logger.info("DQ Results — Transactions: %s", dq_transactions)
-
-    # Step 5: Write outputs
+    # Step 6: Write outputs
     elapsed = time.time() - start_time
-    write_outputs(clean_projects, clean_emp, enriched_txn, elapsed_seconds=elapsed)
+    write_outputs(clean_projects, clean_emp, enriched_txn, elapsed_seconds=elapsed,
+                  dq_summaries={"raw": dq_raw, "clean": dq_clean}, raw_counts=raw_counts)
 
     logger.info("Pipeline complete in %.2f seconds. Outputs written to: %s", elapsed, OUTPUT_DIR)
 
-    logger.info("Pipeline complete. Outputs written to: %s", OUTPUT_DIR)
-
 
 if __name__ == "__main__":
-    run_pipeline()
+    try:
+        run_pipeline()
+    except DataQualityGateError as exc:
+        logger.error("PIPELINE STOPPED BY DATA QUALITY GATE: %s", exc)
+        sys.exit(2)

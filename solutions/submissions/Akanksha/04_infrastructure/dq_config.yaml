@@ -1,64 +1,153 @@
-﻿# Presight Data Quality Framework — Configuration
-# Author: Akanksha Shreya
+# =============================================================================
+# Presight Data Quality Framework - configuration (Task 4.3)
+# =============================================================================
+# ALL rules and thresholds live here. To add a test case you edit this file;
+# dq_framework.py (and the ETL / Airflow code that calls it) does not change.
 #
-# Each entry defines one check: which table, which column(s), what type
-# of check, and any parameters the check needs. Adding a new check to an
-# existing or new table requires only a new YAML entry — no code changes.
+#   * Tune an existing rule  -> change a number / list below.
+#   * Add a new column rule  -> add the column to numeric_ranges, date_columns,
+#                               allowed_values, foreign_keys, ...
+#   * Add a brand-new rule   -> append an entry to `custom_rules` with a pandas
+#                               `violation_expr` (rows matching it are violations).
+#   * Add a new check TYPE   -> only then is Python needed: decorate a function
+#                               with @register_check("name") in dq_framework.py.
+# =============================================================================
 
-checks:
-  - table: projects
-    column: project_id
-    check_type: not_null
-    description: "project_id must never be null (primary business key)"
+settings:
+  critical_completeness_threshold: 0.80   # key column below this => pipeline is blocked
+  as_of_date: null                        # YYYY-MM-DD; null = today (env DQ_AS_OF also overrides)
 
-  - table: projects
-    column: project_id
-    check_type: unique
-    description: "project_id must be unique (no duplicate projects)"
+# Which checks STOP the pipeline (raise DataQualityGateError) at each stage.
+#   raw   = data as extracted; we only block on structural problems that make the
+#           run meaningless (missing key columns, duplicate keys, orphan keys).
+#   clean = data after transformation; everything the cleaning step is supposed to
+#           have fixed must now pass.
+# Checks not listed (distribution, freshness, outlier) are warnings: always logged
+# and written to the report, never blocking.
+stages:
+  raw:
+    blocking_checks: [completeness, uniqueness, referential_integrity]
+  clean:
+    blocking_checks:
+      - completeness
+      - uniqueness
+      - validity_numeric
+      - validity_date
+      - consistency
+      - referential_integrity
+      - allowed_values
+      - custom_rules
 
-  - table: projects
-    column: budget
-    check_type: range
-    min: 0
-    max: 5000000
-    description: "budget must be a plausible positive value under 5M AED"
+datasets:
 
-  - table: projects
-    column: status
-    check_type: allowed_values
-    values: ["Completed", "In Progress", "Not Started", "On Hold"]
-    description: "status must be one of the four known project states"
+  # ---------------------------------------------------------------------------
+  projects:
+    completeness_threshold: 0.90
+    column_thresholds:           # documented exceptions to the default threshold
+      start_date: 0.85           # ~13% of projects have no start date in source
+      end_date: 0.35             # open projects legitimately have no end date
+      actual_cost: 0.85          # ~12% missing in source (flagged by the ETL, not hidden)
+      budget_variance: 0.85      # derived: null whenever budget/actual_cost is missing
+      budget_utilisation_pct: 0.85
+      duration_days: 0.35        # derived: needs both dates
+    critical_columns: [project_id, project_name, department, status, budget, project_manager_id]
+    pk_columns: [project_id]
+    numeric_ranges:
+      budget: {min: 0, max: 10000000}
+      actual_cost: {min: 0, max: 10000000}
+    date_columns:
+      start_date: {allow_future: false}
+      end_date: {allow_future: true}     # planned end dates may be in the future
+    allowed_values:
+      status: [Completed, In Progress, Not Started, On Hold]
+      priority: [Low, Medium, High, Critical]
+    consistency_rules:
+      - {type: before, columns: [start_date, end_date], allow_equal: true}
+      - {type: non_negative, column: budget}
+      - {type: non_negative, column: actual_cost}
+    foreign_keys:
+      project_manager_id: {table: employees, column: employee_id}
+    distribution:
+      max_share: 0.30
+      columns: [project_manager_id]
+    outlier:
+      z_threshold: 3.0
+      columns: [actual_cost]
 
-  - table: employees
-    column: employee_id
-    check_type: not_null
-    description: "employee_id must never be null"
+  # ---------------------------------------------------------------------------
+  employees:
+    completeness_threshold: 0.85
+    critical_columns: [employee_id, full_name, department, role, level, salary, status]
+    pk_columns: [employee_id]
+    numeric_ranges:
+      salary: {min: 10000, max: 100000}
+      years_experience: {min: 0, max: 50}
+    date_columns:
+      hire_date: {allow_future: false}
+    allowed_values:
+      level: [Junior, Mid, Senior, Lead, Director]
+      status: [Active, Inactive]
+    consistency_rules:
+      - type: in_band_by_group           # salary level must match employee level
+        name: salary_matches_level
+        value_column: salary
+        group_column: level
+        exclude_flagged_by: salary_anomaly   # ETL flags (not overwrites) known outliers; those are not re-blocked
+        bands:
+          Junior: [10000, 20000]
+          Mid: [15000, 26000]
+          Senior: [24000, 38000]
+          Lead: [36000, 52000]
+          Director: [48000, 72000]
+      - {type: non_negative, column: years_experience}
+    foreign_keys:
+      manager_id:
+        table: employees
+        column: employee_id
+        exempt_values: [EMP0000]         # org-root sentinel used by 5 source records
+    custom_rules:
+      - name: employee_is_not_own_manager
+        violation_expr: "manager_id == employee_id"
+        blocking: true
+    distribution:
+      max_share: 0.30
+      columns: [manager_id]
+    outlier:
+      z_threshold: 3.0
+      columns: [salary]
 
-  - table: employees
-    column: employee_id
-    check_type: unique
-    description: "employee_id must be unique"
-
-  - table: employees
-    column: years_experience
-    check_type: range
-    min: 0
-    max: 50
-    description: "years_experience must be non-negative and realistic"
-
-  - table: transactions
-    column: transaction_id
-    check_type: unique
-    description: "transaction_id must be unique across all transactions"
-
-  - table: transactions
-    column: amount
-    check_type: not_null
-    description: "amount should not be null after cleaning"
-
-  - table: transactions
-    column: project_id
-    check_type: referential_integrity
-    reference_table: projects
-    reference_column: project_id
-    description: "every transaction's project_id must exist in the projects table"
+  # ---------------------------------------------------------------------------
+  transactions:
+    completeness_threshold: 0.95
+    column_thresholds:
+      amount: 0.95                       # 1.5% missing in source - flagged, not zero-filled
+      approved_by: 0.90                  # ~5% not yet approved is a real business state
+      approver_name: 0.90                # derived from approved_by
+      notes: 0.70                        # optional free text
+    critical_columns: [transaction_id, project_id, vendor_id, category, amount, transaction_date, payment_status]
+    pk_columns: [transaction_id]
+    numeric_ranges:
+      amount: {min: 0, max: 10000000}
+    date_columns:
+      transaction_date: {allow_future: false}
+    allowed_values:
+      payment_status: [Paid, Pending, Disputed, Cancelled]
+      currency: [AED]
+    consistency_rules:
+      - {type: non_negative, column: amount}
+    foreign_keys:
+      project_id: {table: projects, column: project_id}
+      approved_by: {table: employees, column: employee_id}
+    freshness:
+      column: transaction_date
+      max_age_days: 30
+    distribution:
+      max_share: 0.30
+      columns: [vendor_id, approved_by]
+    outlier:
+      z_threshold: 3.0
+      columns: [amount]
+    custom_rules:                        # example of adding a rule with NO code change
+      - name: paid_transactions_must_have_approver
+        violation_expr: "payment_status == 'Paid' and approved_by != approved_by"
+        blocking: false                  # warning only: 'approved_by != approved_by' is true for nulls

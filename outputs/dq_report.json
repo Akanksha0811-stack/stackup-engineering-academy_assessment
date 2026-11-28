@@ -1,88 +1,283 @@
 {
-  "run_timestamp": "2026-08-22T23:28:45.602747",
-  "total_checks": 10,
-  "passed": 10,
-  "failed": 0,
-  "results": [
-    {
-      "table": "projects",
-      "column": "project_id",
-      "check_type": "not_null",
-      "description": "project_id must never be null (primary business key)",
-      "passed": true,
-      "detail": "0 null values found"
+  "run_timestamp": "2026-11-28T23:41:15.488273",
+  "stage": "clean",
+  "datasets": {
+    "projects": {
+      "dataset_name": "projects",
+      "stage": "clean",
+      "checks_run": 9,
+      "checks_passed": 8,
+      "checks_failed": 1,
+      "blocking_failures": [],
+      "gate_passed": true,
+      "results": {
+        "completeness": {
+          "status": "PASS",
+          "details": {
+            "project_id": 1.0,
+            "project_name": 1.0,
+            "department": 1.0,
+            "status": 1.0,
+            "start_date": 0.87,
+            "end_date": 0.428,
+            "budget": 1.0,
+            "actual_cost": 1.0,
+            "project_manager_id": 1.0,
+            "priority": 1.0,
+            "region": 1.0,
+            "budget_variance": 0.88,
+            "is_over_budget": 1.0,
+            "duration_days": 0.428,
+            "budget_was_missing": 1.0,
+            "actual_cost_was_missing": 1.0,
+            "status_category": 1.0,
+            "budget_utilisation_pct": 0.88,
+            "risk_level": 1.0
+          },
+          "message": "OK",
+          "failed_columns": [],
+          "critical_failed_columns": [],
+          "blocking": false
+        },
+        "uniqueness": {
+          "status": "PASS",
+          "details": "project_id: 500 unique / 500 total",
+          "message": "project_id: 500 unique / 500 total",
+          "blocking": false
+        },
+        "validity_numeric": {
+          "status": "PASS",
+          "details": "budget: within [0, 10000000]; actual_cost: within [0, 10000000]",
+          "message": "budget: within [0, 10000000]; actual_cost: within [0, 10000000]",
+          "blocking": false
+        },
+        "validity_date": {
+          "status": "PASS",
+          "details": "start_date: 0 invalid, 0 future-dated; end_date: 0 invalid, 0 future-dated",
+          "message": "start_date: 0 invalid, 0 future-dated; end_date: 0 invalid, 0 future-dated",
+          "blocking": false
+        },
+        "consistency": {
+          "status": "PASS",
+          "details": "start_date<=end_date: 0 violations; budget>=0: 0 violations; actual_cost>=0: 0 violations",
+          "message": "start_date<=end_date: 0 violations; budget>=0: 0 violations; actual_cost>=0: 0 violations",
+          "blocking": false
+        },
+        "referential_integrity": {
+          "status": "PASS",
+          "details": "project_manager_id->employees.employee_id: 0 orphaned",
+          "message": "project_manager_id->employees.employee_id: 0 orphaned",
+          "blocking": false
+        },
+        "allowed_values": {
+          "status": "PASS",
+          "details": "status: all values allowed; priority: all values allowed",
+          "message": "status: all values allowed; priority: all values allowed",
+          "blocking": false
+        },
+        "distribution": {
+          "status": "PASS",
+          "details": "project_manager_id: 'EMP0656' is 1.0% of rows",
+          "message": "project_manager_id: 'EMP0656' is 1.0% of rows",
+          "blocking": false
+        },
+        "outlier": {
+          "status": "FAIL",
+          "details": "actual_cost: 11 values beyond 3.0 std dev",
+          "message": "actual_cost: 11 values beyond 3.0 std dev",
+          "blocking": false
+        }
+      }
     },
-    {
-      "table": "projects",
-      "column": "project_id",
-      "check_type": "unique",
-      "description": "project_id must be unique (no duplicate projects)",
-      "passed": true,
-      "detail": "0 duplicate values found"
+    "employees": {
+      "dataset_name": "employees",
+      "stage": "clean",
+      "checks_run": 10,
+      "checks_passed": 9,
+      "checks_failed": 1,
+      "blocking_failures": [],
+      "gate_passed": true,
+      "results": {
+        "completeness": {
+          "status": "PASS",
+          "details": {
+            "employee_id": 1.0,
+            "full_name": 1.0,
+            "email": 1.0,
+            "department": 1.0,
+            "role": 1.0,
+            "level": 1.0,
+            "hire_date": 0.992,
+            "salary": 1.0,
+            "manager_id": 0.999,
+            "region": 1.0,
+            "status": 1.0,
+            "years_experience": 0.995,
+            "email_was_missing": 1.0,
+            "hire_date_was_invalid": 1.0,
+            "years_experience_was_invalid": 1.0,
+            "manager_id_was_invalid": 1.0,
+            "salary_anomaly": 1.0
+          },
+          "message": "OK",
+          "failed_columns": [],
+          "critical_failed_columns": [],
+          "blocking": false
+        },
+        "uniqueness": {
+          "status": "PASS",
+          "details": "employee_id: 1000 unique / 1000 total",
+          "message": "employee_id: 1000 unique / 1000 total",
+          "blocking": false
+        },
+        "validity_numeric": {
+          "status": "PASS",
+          "details": "salary: within [10000, 100000]; years_experience: within [0, 50]",
+          "message": "salary: within [10000, 100000]; years_experience: within [0, 50]",
+          "blocking": false
+        },
+        "validity_date": {
+          "status": "PASS",
+          "details": "hire_date: 0 invalid, 0 future-dated",
+          "message": "hire_date: 0 invalid, 0 future-dated",
+          "blocking": false
+        },
+        "consistency": {
+          "status": "PASS",
+          "details": "salary_matches_level (3 already flagged in salary_anomaly): 0 violations; years_experience>=0: 0 violations",
+          "message": "salary_matches_level (3 already flagged in salary_anomaly): 0 violations; years_experience>=0: 0 violations",
+          "blocking": false
+        },
+        "referential_integrity": {
+          "status": "PASS",
+          "details": "manager_id->employees.employee_id: 0 orphaned",
+          "message": "manager_id->employees.employee_id: 0 orphaned",
+          "blocking": false
+        },
+        "allowed_values": {
+          "status": "PASS",
+          "details": "level: all values allowed; status: all values allowed",
+          "message": "level: all values allowed; status: all values allowed",
+          "blocking": false
+        },
+        "distribution": {
+          "status": "PASS",
+          "details": "manager_id: 'EMP0020' is 3.3% of rows",
+          "message": "manager_id: 'EMP0020' is 3.3% of rows",
+          "blocking": false
+        },
+        "outlier": {
+          "status": "FAIL",
+          "details": "salary: 17 values beyond 3.0 std dev",
+          "message": "salary: 17 values beyond 3.0 std dev",
+          "blocking": false
+        },
+        "custom_rules": {
+          "status": "PASS",
+          "details": "employee_is_not_own_manager: 0 violations",
+          "message": "employee_is_not_own_manager: 0 violations",
+          "blocking": false
+        }
+      }
     },
-    {
-      "table": "projects",
-      "column": "budget",
-      "check_type": "range",
-      "description": "budget must be a plausible positive value under 5M AED",
-      "passed": true,
-      "detail": "0 values out of range [0, 5000000] (0 below, 0 above)"
-    },
-    {
-      "table": "projects",
-      "column": "status",
-      "check_type": "allowed_values",
-      "description": "status must be one of the four known project states",
-      "passed": true,
-      "detail": "0 rows with value outside ['Completed', 'In Progress', 'Not Started', 'On Hold']"
-    },
-    {
-      "table": "employees",
-      "column": "employee_id",
-      "check_type": "not_null",
-      "description": "employee_id must never be null",
-      "passed": true,
-      "detail": "0 null values found"
-    },
-    {
-      "table": "employees",
-      "column": "employee_id",
-      "check_type": "unique",
-      "description": "employee_id must be unique",
-      "passed": true,
-      "detail": "0 duplicate values found"
-    },
-    {
-      "table": "employees",
-      "column": "years_experience",
-      "check_type": "range",
-      "description": "years_experience must be non-negative and realistic",
-      "passed": true,
-      "detail": "0 values out of range [0, 50] (0 below, 0 above)"
-    },
-    {
-      "table": "transactions",
-      "column": "transaction_id",
-      "check_type": "unique",
-      "description": "transaction_id must be unique across all transactions",
-      "passed": true,
-      "detail": "0 duplicate values found"
-    },
-    {
-      "table": "transactions",
-      "column": "amount",
-      "check_type": "not_null",
-      "description": "amount should not be null after cleaning",
-      "passed": true,
-      "detail": "0 null values found"
-    },
-    {
-      "table": "transactions",
-      "column": "project_id",
-      "check_type": "referential_integrity",
-      "description": "every transaction's project_id must exist in the projects table",
-      "passed": true,
-      "detail": "0 rows reference a missing projects.project_id"
+    "transactions": {
+      "dataset_name": "transactions",
+      "stage": "clean",
+      "checks_run": 11,
+      "checks_passed": 8,
+      "checks_failed": 3,
+      "blocking_failures": [],
+      "gate_passed": true,
+      "results": {
+        "completeness": {
+          "status": "PASS",
+          "details": {
+            "transaction_id": 1.0,
+            "project_id": 1.0,
+            "vendor_id": 1.0,
+            "vendor_name": 1.0,
+            "category": 1.0,
+            "amount": 0.9852,
+            "currency": 1.0,
+            "transaction_date": 1.0,
+            "approved_by": 0.9511,
+            "payment_status": 1.0,
+            "invoice_ref": 1.0,
+            "notes": 0.785,
+            "is_amount_missing": 1.0,
+            "project_name": 1.0,
+            "department": 1.0,
+            "approver_name": 0.9511,
+            "is_approved": 1.0,
+            "amount_aed": 0.9852,
+            "transaction_year_month": 1.0
+          },
+          "message": "OK",
+          "failed_columns": [],
+          "critical_failed_columns": [],
+          "blocking": false
+        },
+        "uniqueness": {
+          "status": "PASS",
+          "details": "transaction_id: 50000 unique / 50000 total",
+          "message": "transaction_id: 50000 unique / 50000 total",
+          "blocking": false
+        },
+        "validity_numeric": {
+          "status": "PASS",
+          "details": "amount: within [0, 10000000]",
+          "message": "amount: within [0, 10000000]",
+          "blocking": false
+        },
+        "validity_date": {
+          "status": "PASS",
+          "details": "transaction_date: 0 invalid, 0 future-dated",
+          "message": "transaction_date: 0 invalid, 0 future-dated",
+          "blocking": false
+        },
+        "consistency": {
+          "status": "PASS",
+          "details": "amount>=0: 0 violations",
+          "message": "amount>=0: 0 violations",
+          "blocking": false
+        },
+        "referential_integrity": {
+          "status": "PASS",
+          "details": "project_id->projects.project_id: 0 orphaned; approved_by->employees.employee_id: 0 orphaned",
+          "message": "project_id->projects.project_id: 0 orphaned; approved_by->employees.employee_id: 0 orphaned",
+          "blocking": false
+        },
+        "allowed_values": {
+          "status": "PASS",
+          "details": "payment_status: all values allowed; currency: all values allowed",
+          "message": "payment_status: all values allowed; currency: all values allowed",
+          "blocking": false
+        },
+        "distribution": {
+          "status": "PASS",
+          "details": "vendor_id: 'VND031' is 4.2% of rows; approved_by: 'EMP0077' is 0.3% of rows",
+          "message": "vendor_id: 'VND031' is 4.2% of rows; approved_by: 'EMP0077' is 0.3% of rows",
+          "blocking": false
+        },
+        "freshness": {
+          "status": "FAIL",
+          "details": "max transaction_date=2026-08-04, age=116d (limit 30d)",
+          "message": "max transaction_date=2026-08-04, age=116d (limit 30d)",
+          "blocking": false
+        },
+        "outlier": {
+          "status": "FAIL",
+          "details": "amount: 1593 values beyond 3.0 std dev",
+          "message": "amount: 1593 values beyond 3.0 std dev",
+          "blocking": false
+        },
+        "custom_rules": {
+          "status": "FAIL",
+          "details": "paid_transactions_must_have_approver: 1827 violations",
+          "message": "paid_transactions_must_have_approver: 1827 violations",
+          "blocking": false
+        }
+      }
     }
-  ]
+  }
 }
