@@ -234,6 +234,20 @@ def check_consistency(df, cfg, ctx):
                 viol = viol & ~acknowledged
                 if n_ack:
                     name += " (%d already flagged in %s)" % (n_ack, flag)
+        elif kind == "value_continuity":
+            # Each row's `previous_column` must equal the `current_column` of an earlier (or same-day)
+            # row of the same group, e.g. a salary change must start from the salary the employee had.
+            grp, order, prev, cur = rule["group_column"], rule["order_column"], rule["previous_column"], rule["current_column"]
+            _require(df, grp, order, prev, cur)
+            d = df[[grp, order, prev, cur]].copy()
+            d["_id"] = range(len(d))
+            d[order] = _dates(d[order])
+            other = d[[grp, order, cur, "_id"]].rename(columns={order: "_o_order", cur: "_o_cur", "_id": "_o_id"})
+            m = d.merge(other, on=grp)
+            m = m[(m["_o_id"] != m["_id"]) & (m["_o_order"] <= m[order])]
+            satisfied = set(m.loc[m[prev] == m["_o_cur"], "_id"])
+            viol = d[prev].notna() & ~d["_id"].isin(satisfied)
+            name = rule.get("name", "%s continues from earlier %s" % (prev, cur))
         else:
             raise ValueError("unknown consistency rule type '%s'" % kind)
         count = int(viol.sum())
@@ -324,6 +338,19 @@ def check_outlier(df, cfg, ctx):
         count = int(((v - v.mean()).abs() > z * std).sum()) if std > 0 else 0
         bad = bad or count > allowed
         parts.append("%s: %d values beyond %.1f std dev" % (col, count, z))
+    return _result(not bad, "; ".join(parts))
+
+
+@register_check("duplicate_keys", "soft_unique")
+def check_duplicate_keys(df, cfg, ctx):
+    """Warn-only uniqueness on a business key that is not a hard primary key (never blocking unless listed)."""
+    parts, bad = [], False
+    for cols in cfg["soft_unique"]:
+        _require(df, *cols)
+        dup = df.duplicated(subset=cols, keep=False)
+        n = int(dup.sum())
+        bad = bad or n > 0
+        parts.append("%s: %d rows share a key%s" % (" + ".join(cols), n, _samples(df, dup, cfg)))
     return _result(not bad, "; ".join(parts))
 
 
@@ -476,8 +503,10 @@ def load_tables(stage, data_dir=None, output_dir=None):
             "projects": pd.read_csv(os.path.join(data_dir, "projects.csv")),
             "employees": pd.read_csv(os.path.join(data_dir, "employees.csv")),
             "transactions": pd.read_json(os.path.join(data_dir, "transactions.json")),
+            "employees_salary_history": pd.read_csv(os.path.join(data_dir, "employees_salary_history.csv")),
         }
-    return {n: pd.read_csv(os.path.join(output_dir, "%s_clean.csv" % n)) for n in ("projects", "employees", "transactions")}
+    return {n: pd.read_csv(os.path.join(output_dir, "%s_clean.csv" % n))
+            for n in ("projects", "employees", "transactions", "employees_salary_history")}
 
 
 def main(argv=None):

@@ -151,3 +151,54 @@ datasets:
       - name: paid_transactions_must_have_approver
         violation_expr: "payment_status == 'Paid' and approved_by != approved_by"
         blocking: false                  # warning only: 'approved_by != approved_by' is true for nulls
+
+  # ---------------------------------------------------------------------------
+  # employees_salary_history: a change log (one row per salary / role / level change).
+  # NOTE: no salary-vs-level band rule here. Bands describe CURRENT pay; historical pay
+  # drifts upward over time (618 of 1,826 rows sit outside today's bands), so such a rule
+  # would only produce noise. History-appropriate rules are used instead.
+  employees_salary_history:
+    completeness_threshold: 0.95
+    column_thresholds:
+      previous_salary: 0.60              # null on every 'Hire' row (first record has no predecessor)
+      previous_role: 0.60
+      previous_level: 0.60
+    critical_columns: [employee_id, new_salary, new_role, new_level, effective_date, change_type]
+    pk_columns: [employee_id, effective_date, new_salary]   # hard key: exact duplicate changes
+    soft_unique:                         # same employee, same day: legitimate but suspicious -> warn
+      - [employee_id, effective_date]
+    numeric_ranges:
+      previous_salary: {min: 1000, max: 100000}
+      new_salary: {min: 1000, max: 100000}
+    date_columns:
+      effective_date: {allow_future: false}
+    allowed_values:
+      change_type: [Hire, Annual Raise, Promotion]
+      new_level: [Junior, Mid, Senior, Lead, Director]
+      previous_level: [Junior, Mid, Senior, Lead, Director]
+    consistency_rules:
+      - type: value_continuity           # a change must start from the salary the employee had
+        name: previous_salary_continues_from_earlier_new_salary
+        group_column: employee_id
+        order_column: effective_date
+        previous_column: previous_salary
+        current_column: new_salary
+      - {type: non_negative, column: new_salary}
+    foreign_keys:
+      employee_id: {table: employees, column: employee_id}
+    distribution:
+      max_share: 0.30
+      columns: [employee_id]
+    outlier:
+      z_threshold: 3.0
+      columns: [new_salary]
+    custom_rules:
+      - name: hire_rows_have_no_previous_salary
+        violation_expr: "change_type == 'Hire' and previous_salary == previous_salary"
+        blocking: true
+      - name: non_hire_rows_have_previous_salary
+        violation_expr: "change_type != 'Hire' and previous_salary != previous_salary"
+        blocking: true
+      - name: junior_salary_implausibly_high      # the 2 injected source anomalies (EMP0356, EMP0900)
+        violation_expr: "new_level == 'Junior' and new_salary > 40000"   # 40k: only these 2 rows exceed it (30k also caught 14 ordinary raises)
+        blocking: false                           # history is the source of truth: reported, not rewritten

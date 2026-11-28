@@ -259,6 +259,32 @@ def clean_employees(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def load_salary_history(filepath: str) -> pd.DataFrame:
+    """Load employees_salary_history.csv (a change log: one row per salary / role / level change)."""
+    logger.info("Loading salary history data...")
+    df = pd.read_csv(filepath)
+    logger.info(f"Loaded {len(df)} salary-history records for {df['employee_id'].nunique()} employees")
+    return df
+
+
+def clean_salary_history(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Light, non-destructive cleaning of the salary change log.
+
+    The history is the source of truth for the SCD2 dimension, so values are never rewritten.
+    Dates are parsed, rows are put in a stable (employee, date) order, and two situations are FLAGGED:
+      * is_same_day_change - an employee has more than one change on the same effective_date
+        (EMP0084 on 2025-03-02). The SQL layer collapses these to the end-of-day state.
+      * the junior-salary anomalies (EMP0356, EMP0900) are reported by the DQ framework as warnings.
+    """
+    logger.info("Cleaning salary history data...")
+    df = df.copy()
+    df["effective_date"] = pd.to_datetime(df["effective_date"], errors="coerce")
+    df["is_same_day_change"] = df.duplicated(subset=["employee_id", "effective_date"], keep=False)
+    logger.info(f"Salary-history rows that share an employee and effective_date: {int(df['is_same_day_change'].sum())}")
+    return df.sort_values(["employee_id", "effective_date"], kind="stable").reset_index(drop=True)
+
+
 # ==============================================================================
 # TASK 2.2 — Full ETL pipeline
 # ==============================================================================
@@ -353,7 +379,8 @@ def enrich_transactions(
 
 
 def write_outputs(projects: pd.DataFrame, employees: pd.DataFrame, transactions: pd.DataFrame,
-                  elapsed_seconds: float = None, dq_summaries: dict = None, raw_counts: dict = None) -> list:
+                  elapsed_seconds: float = None, dq_summaries: dict = None, raw_counts: dict = None,
+                  salary_history: pd.DataFrame = None) -> list:
     """
     Write the clean CSVs and pipeline_summary.txt to OUTPUT_DIR; return the list of files written.
 
@@ -369,6 +396,11 @@ def write_outputs(projects: pd.DataFrame, employees: pd.DataFrame, transactions:
     logger.info(f"Wrote projects_clean.csv ({len(projects)} rows)")
     logger.info(f"Wrote employees_clean.csv ({len(employees)} rows)")
     logger.info(f"Wrote transactions_clean.csv ({len(transactions)} rows)")
+    written = ["projects_clean.csv", "employees_clean.csv", "transactions_clean.csv"]
+    if salary_history is not None:
+        salary_history.to_csv(os.path.join(OUTPUT_DIR, "employees_salary_history_clean.csv"), index=False)
+        logger.info(f"Wrote employees_salary_history_clean.csv ({len(salary_history)} rows)")
+        written.append("employees_salary_history_clean.csv")
 
     def n(frame, col):
         return int(frame[col].sum()) if col in frame.columns else 0
@@ -380,8 +412,11 @@ def write_outputs(projects: pd.DataFrame, employees: pd.DataFrame, transactions:
         if elapsed_seconds:
             f.write(f"Pipeline execution time: {elapsed_seconds:.2f} seconds (target < 30s)\n")
         f.write("\n--- Row counts (raw -> clean) ---\n")
-        for name, clean in (("projects", projects), ("employees", employees), ("transactions", transactions)):
-            f.write(f"{name + '_clean.csv:':<25}{raw_counts.get(name, len(clean))} -> {len(clean)} rows\n")
+        counted = [("projects", projects), ("employees", employees), ("transactions", transactions)]
+        if salary_history is not None:
+            counted.append(("employees_salary_history", salary_history))
+        for name, clean in counted:
+            f.write(f"{name + '_clean.csv:':<37}{raw_counts.get(name, len(clean))} -> {len(clean)} rows\n")
         f.write("\n--- Data quality decisions (counts computed from this run) ---\n")
         f.write(f"- projects.budget nulls ({n(projects, 'budget_was_missing')}) and actual_cost nulls "
                 f"({n(projects, 'actual_cost_was_missing')}) replaced with 0 per the brief, FLAGGED in "
@@ -405,11 +440,10 @@ def write_outputs(projects: pd.DataFrame, employees: pd.DataFrame, transactions:
             for stage, results in dq_summaries.items():
                 for ds, r in results.items():
                     state = "PASS" if r["gate_passed"] else "BLOCKED"
-                    f.write(f"[{stage:<5}] {ds:<13} checks={r['checks_run']} passed={r['checks_passed']} "
+                    f.write(f"[{stage:<5}] {ds:<25} checks={r['checks_run']} passed={r['checks_passed']} "
                             f"failed={r['checks_failed']} gate={state}\n")
     logger.info("Wrote pipeline_summary.txt")
-    return [os.path.join(OUTPUT_DIR, p) for p in
-            ("projects_clean.csv", "employees_clean.csv", "transactions_clean.csv", "pipeline_summary.txt")]
+    return [os.path.join(OUTPUT_DIR, p) for p in written + ["pipeline_summary.txt"]]
 
 
 # ==============================================================================
@@ -470,17 +504,20 @@ def run_pipeline():
     raw_projects      = load_projects(os.path.join(DATA_DIR, "projects.csv"))
     raw_employees     = load_employees(os.path.join(DATA_DIR, "employees.csv"))
     raw_transactions  = load_transactions(os.path.join(DATA_DIR, "transactions.json"))
+    raw_history       = load_salary_history(os.path.join(DATA_DIR, "employees_salary_history.csv"))
     raw_counts = {"projects": len(raw_projects), "employees": len(raw_employees),
-                  "transactions": len(raw_transactions)}
+                  "transactions": len(raw_transactions), "employees_salary_history": len(raw_history)}
 
     # Step 2: DQ gate on the RAW extract (structural problems stop the run here;
     # content problems are profiled into outputs/dq_report_<dataset>_raw.md)
     dq_raw = run_dq_gate({"projects": raw_projects, "employees": raw_employees,
-                          "transactions": raw_transactions}, stage="raw")
+                          "transactions": raw_transactions, "employees_salary_history": raw_history},
+                         stage="raw")
 
     # Step 3: Clean
     clean_projects    = transform_projects(raw_projects)
     clean_emp         = clean_employees(raw_employees)
+    clean_history     = clean_salary_history(raw_history)
 
     # Step 4: Enrich
     enriched_txn      = enrich_transactions(raw_transactions, clean_projects, clean_emp)
@@ -488,12 +525,14 @@ def run_pipeline():
     # Step 5: DQ gate on the CLEAN data - everything the cleaning step should have
     # fixed must now pass, otherwise nothing is written.
     dq_clean = run_dq_gate({"projects": clean_projects, "employees": clean_emp,
-                            "transactions": enriched_txn}, stage="clean")
+                            "transactions": enriched_txn, "employees_salary_history": clean_history},
+                           stage="clean")
 
     # Step 6: Write outputs
     elapsed = time.time() - start_time
     write_outputs(clean_projects, clean_emp, enriched_txn, elapsed_seconds=elapsed,
-                  dq_summaries={"raw": dq_raw, "clean": dq_clean}, raw_counts=raw_counts)
+                  dq_summaries={"raw": dq_raw, "clean": dq_clean}, raw_counts=raw_counts,
+                  salary_history=clean_history)
 
     logger.info("Pipeline complete in %.2f seconds. Outputs written to: %s", elapsed, OUTPUT_DIR)
 

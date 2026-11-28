@@ -1,9 +1,10 @@
-Pipeline run timestamp: 2026-11-28T19:39:16.548941
+Pipeline run timestamp: 2026-11-28T20:22:37.404304
 
 --- Row counts (raw -> clean) ---
-projects_clean.csv:      500 -> 500 rows
-employees_clean.csv:     1000 -> 1000 rows
-transactions_clean.csv:  50000 -> 50000 rows
+projects_clean.csv:                  500 -> 500 rows
+employees_clean.csv:                 1000 -> 1000 rows
+transactions_clean.csv:              50000 -> 50000 rows
+employees_salary_history_clean.csv:  1826 -> 1826 rows
 
 --- Data quality decisions (counts computed from this run) ---
 - projects.budget nulls (32) and actual_cost nulls (60) replaced with 0 per the brief, FLAGGED in budget_was_missing / actual_cost_was_missing; derived utilisation % left null for those rows

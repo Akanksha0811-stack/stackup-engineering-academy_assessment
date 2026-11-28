@@ -30,6 +30,7 @@ def raw_tables():
         "projects": etl.load_projects(os.path.join(DATASETS, "projects.csv")),
         "employees": etl.load_employees(os.path.join(DATASETS, "employees.csv")),
         "transactions": etl.load_transactions(os.path.join(DATASETS, "transactions.json")),
+        "employees_salary_history": etl.load_salary_history(os.path.join(DATASETS, "employees_salary_history.csv")),
     }
 
 
@@ -38,7 +39,9 @@ def clean_tables(raw_tables):
     projects = etl.transform_projects(raw_tables["projects"])
     employees = etl.clean_employees(raw_tables["employees"])
     transactions = etl.enrich_transactions(raw_tables["transactions"], projects, employees)
-    return {"projects": projects, "employees": employees, "transactions": transactions}
+    history = etl.clean_salary_history(raw_tables["employees_salary_history"])
+    return {"projects": projects, "employees": employees, "transactions": transactions,
+            "employees_salary_history": history}
 
 
 @pytest.fixture
@@ -172,12 +175,65 @@ def test_new_check_type_is_one_registered_function(clean_tables, cfg):
         dq.CHECK_REGISTRY.pop("always_fails_demo")
 
 
+# ---------------------------------------------------------------- salary history (4th dataset)
+def test_salary_history_is_covered_by_the_gate(clean_tables, cfg):
+    res = dq.run_data_quality_checks(clean_tables["employees_salary_history"], "employees_salary_history",
+                                     tables=clean_tables, config=cfg)
+    required = {"completeness", "uniqueness", "validity_numeric", "validity_date", "consistency", "referential_integrity"}
+    assert required <= set(res["results"])
+    assert res["gate_passed"]
+    # real findings are reported as warnings, never hidden and never blocking
+    assert res["results"]["duplicate_keys"]["status"] == "FAIL"          # EMP0084 same-day change
+    assert res["results"]["custom_rules"]["status"] == "FAIL"            # the 2 injected junior salaries
+    assert "junior_salary_implausibly_high: 2 violations" in res["results"]["custom_rules"]["message"]
+    assert not res["blocking_failures"]
+
+
+def test_history_orphan_employee_blocks_raw(raw_tables, cfg):
+    bad = mutated(raw_tables, "employees_salary_history", lambda d: d.__setitem__("employee_id", d["employee_id"].where(d.index != 7, "EMP9999")))
+    with pytest.raises(dq.DataQualityGateError, match="employees_salary_history.referential_integrity"):
+        dq.run_all(bad, stage="raw", config=cfg)
+
+
+def test_history_broken_salary_chain_blocks_clean(clean_tables, cfg):
+    def break_chain(d):
+        i = d.index[d["previous_salary"].notna()][3]
+        d.loc[i, "previous_salary"] = 1234
+    bad = mutated(clean_tables, "employees_salary_history", break_chain)
+    with pytest.raises(dq.DataQualityGateError, match="previous_salary_continues_from_earlier_new_salary"):
+        dq.run_all(bad, stage="clean", config=cfg)
+
+
+def test_history_hire_row_with_previous_salary_blocks_clean(clean_tables, cfg):
+    def corrupt(d):
+        i = d.index[d["change_type"] == "Hire"][0]
+        d.loc[i, "previous_salary"] = 20000
+    bad = mutated(clean_tables, "employees_salary_history", corrupt)
+    with pytest.raises(dq.DataQualityGateError, match="hire_rows_have_no_previous_salary"):
+        dq.run_all(bad, stage="clean", config=cfg)
+
+
+def test_history_exact_duplicate_change_blocks(raw_tables, cfg):
+    dup = {k: v.copy() for k, v in raw_tables.items()}
+    dup["employees_salary_history"] = pd.concat(
+        [dup["employees_salary_history"], dup["employees_salary_history"].iloc[[0]]], ignore_index=True)
+    with pytest.raises(dq.DataQualityGateError, match="employees_salary_history.uniqueness"):
+        dq.run_all(dup, stage="raw", config=cfg)
+
+
+def test_history_same_day_change_is_warning_not_block(clean_tables, cfg):
+    res = dq.run_data_quality_checks(clean_tables["employees_salary_history"], "employees_salary_history",
+                                     tables=clean_tables, config=cfg)
+    assert res["results"]["duplicate_keys"]["status"] == "FAIL"
+    assert "duplicate_keys" not in res["blocking_failures"]
+
+
 # ---------------------------------------------------------------- end to end: the pipeline really stops
 def test_pipeline_aborts_and_writes_nothing_when_data_is_bad(tmp_path, monkeypatch):
     data = tmp_path / "datasets"
     out = tmp_path / "outputs"
     data.mkdir()
-    for name in ("projects.csv", "employees.csv", "transactions.json"):
+    for name in ("projects.csv", "employees.csv", "transactions.json", "employees_salary_history.csv"):
         shutil.copy(os.path.join(DATASETS, name), data / name)
     projects = pd.read_csv(data / "projects.csv")
     projects.loc[0, "project_id"] = projects.loc[1, "project_id"]          # duplicate PK

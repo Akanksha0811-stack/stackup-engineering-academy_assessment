@@ -1,5 +1,5 @@
 {
-  "run_timestamp": "2026-11-28T19:39:05.750536",
+  "run_timestamp": "2026-11-28T20:22:27.225898",
   "stage": "raw",
   "datasets": {
     "projects": {
@@ -259,6 +259,96 @@
           "status": "FAIL",
           "details": "paid_transactions_must_have_approver: 1827 violations",
           "message": "paid_transactions_must_have_approver: 1827 violations",
+          "blocking": false
+        }
+      }
+    },
+    "employees_salary_history": {
+      "dataset_name": "employees_salary_history",
+      "stage": "raw",
+      "checks_run": 11,
+      "checks_passed": 8,
+      "checks_failed": 3,
+      "blocking_failures": [],
+      "gate_passed": true,
+      "results": {
+        "completeness": {
+          "status": "PASS",
+          "details": {
+            "employee_id": 1.0,
+            "previous_salary": 0.6747,
+            "new_salary": 1.0,
+            "previous_role": 0.6747,
+            "new_role": 1.0,
+            "previous_level": 0.6747,
+            "new_level": 1.0,
+            "effective_date": 1.0,
+            "change_type": 1.0,
+            "change_reason": 1.0
+          },
+          "message": "OK",
+          "failed_columns": [],
+          "critical_failed_columns": [],
+          "blocking": false
+        },
+        "uniqueness": {
+          "status": "PASS",
+          "details": "employee_id, effective_date, new_salary: 1826 unique / 1826 total",
+          "message": "employee_id, effective_date, new_salary: 1826 unique / 1826 total",
+          "blocking": false
+        },
+        "validity_numeric": {
+          "status": "PASS",
+          "details": "previous_salary: within [1000, 100000]; new_salary: within [1000, 100000]",
+          "message": "previous_salary: within [1000, 100000]; new_salary: within [1000, 100000]",
+          "blocking": false
+        },
+        "validity_date": {
+          "status": "PASS",
+          "details": "effective_date: 0 invalid, 0 future-dated",
+          "message": "effective_date: 0 invalid, 0 future-dated",
+          "blocking": false
+        },
+        "consistency": {
+          "status": "PASS",
+          "details": "previous_salary_continues_from_earlier_new_salary: 0 violations; new_salary>=0: 0 violations",
+          "message": "previous_salary_continues_from_earlier_new_salary: 0 violations; new_salary>=0: 0 violations",
+          "blocking": false
+        },
+        "referential_integrity": {
+          "status": "PASS",
+          "details": "employee_id->employees.employee_id: 0 orphaned",
+          "message": "employee_id->employees.employee_id: 0 orphaned",
+          "blocking": false
+        },
+        "allowed_values": {
+          "status": "PASS",
+          "details": "change_type: all values allowed; new_level: all values allowed; previous_level: all values allowed",
+          "message": "change_type: all values allowed; new_level: all values allowed; previous_level: all values allowed",
+          "blocking": false
+        },
+        "distribution": {
+          "status": "PASS",
+          "details": "employee_id: 'EMP0244' is 0.3% of rows",
+          "message": "employee_id: 'EMP0244' is 0.3% of rows",
+          "blocking": false
+        },
+        "outlier": {
+          "status": "FAIL",
+          "details": "new_salary: 22 values beyond 3.0 std dev",
+          "message": "new_salary: 22 values beyond 3.0 std dev",
+          "blocking": false
+        },
+        "duplicate_keys": {
+          "status": "FAIL",
+          "details": "employee_id + effective_date: 2 rows share a key (e.g. EMP0084, EMP0084)",
+          "message": "employee_id + effective_date: 2 rows share a key (e.g. EMP0084, EMP0084)",
+          "blocking": false
+        },
+        "custom_rules": {
+          "status": "FAIL",
+          "details": "hire_rows_have_no_previous_salary: 0 violations; non_hire_rows_have_previous_salary: 0 violations; junior_salary_implausibly_high: 2 violations",
+          "message": "hire_rows_have_no_previous_salary: 0 violations; non_hire_rows_have_previous_salary: 0 violations; junior_salary_implausibly_high: 2 violations",
           "blocking": false
         }
       }

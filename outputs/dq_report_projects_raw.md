@@ -1,5 +1,5 @@
 # Data Quality Report — projects (raw stage)
-_Generated 2026-11-28T19:39:05_
+_Generated 2026-11-28T20:22:27_
 
 **Checks run:** 9 | **Passed:** 8 | **Failed:** 1 | **Gate:** PASSED
 
