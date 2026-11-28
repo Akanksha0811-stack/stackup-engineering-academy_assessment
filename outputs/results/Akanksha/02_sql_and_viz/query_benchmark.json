@@ -1,0 +1,71 @@
+{
+  "generated": "2026-11-28T22:34:21",
+  "runs_per_variant": 15,
+  "rows": {
+    "employees": 1000,
+    "projects": 500,
+    "transactions": 50000
+  },
+  "engines": {
+    "duckdb": {
+      "original_no_index": {
+        "median_ms": 13.84,
+        "min_ms": 12.53,
+        "p90_ms": 14.73,
+        "runs": 15
+      },
+      "rewritten_no_index": {
+        "median_ms": 14.34,
+        "min_ms": 13.03,
+        "p90_ms": 15.51,
+        "runs": 15
+      },
+      "original_with_indexes": {
+        "median_ms": 13.6,
+        "min_ms": 12.6,
+        "p90_ms": 13.88,
+        "runs": 15
+      },
+      "rewritten_with_indexes": {
+        "median_ms": 14.79,
+        "min_ms": 12.62,
+        "p90_ms": 15.99,
+        "runs": 15
+      },
+      "rewrite_only_speedup": 0.97,
+      "combined_speedup": 0.94
+    },
+    "sqlite_nested_loop": {
+      "original_no_index": {
+        "median_ms": 164.63,
+        "min_ms": 158.29,
+        "p90_ms": 186.2,
+        "runs": 5
+      },
+      "rewritten_no_index": {
+        "median_ms": 230.27,
+        "min_ms": 218.54,
+        "p90_ms": 238.03,
+        "runs": 5
+      },
+      "original_with_indexes": {
+        "median_ms": 10.31,
+        "min_ms": 7.94,
+        "p90_ms": 10.92,
+        "runs": 15
+      },
+      "rewritten_with_indexes": {
+        "median_ms": 8.98,
+        "min_ms": 7.32,
+        "p90_ms": 9.58,
+        "runs": 15
+      },
+      "rewrite_only_speedup": 0.71,
+      "indexes_only_speedup": 15.97,
+      "combined_speedup": 18.33,
+      "baseline": "original query, no indexes, automatic_index=OFF (nested loops)"
+    }
+  },
+  "result_rows": 923,
+  "all_variants_return_identical_results": true
+}

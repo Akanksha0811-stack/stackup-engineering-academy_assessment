@@ -1,0 +1,82 @@
+{
+  "run": "2026-11-28T23:41:12",
+  "statements": 46,
+  "checks": [
+    {
+      "check": "data_model.sql runs start to finish on an empty database",
+      "passed": true,
+      "detail": "46 statements in 2.6s"
+    },
+    {
+      "check": "SCD2: no employee has two current rows",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "check": "SCD2: every employee has exactly one current row",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "check": "SCD2: no inverted periods (valid_to < valid_from)",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "check": "SCD2: no overlapping periods",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "check": "SCD2: no gaps between consecutive versions",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "check": "SCD2: version count = distinct (employee, effective_date) + employees without history",
+      "passed": true,
+      "detail": "dim_employee=2231 expected=2231 (same-day duplicates in source: 1)"
+    },
+    {
+      "check": "Same-day change (EMP0084 on 2025-03-02) is one valid, non-inverted version",
+      "passed": true,
+      "detail": "latest version from 2025-03-02 salary 23354.00 (Mid)"
+    },
+    {
+      "check": "SCD2: current-version salary equals employees.csv for every employee",
+      "passed": true,
+      "detail": "0 mismatches []"
+    },
+    {
+      "check": "bridge_employee_project is populated",
+      "passed": true,
+      "detail": "69830 rows, 960 employees, 500 projects"
+    },
+    {
+      "check": "every project manager appears in the bridge as 'Manager'",
+      "passed": true,
+      "detail": "500 of 500"
+    },
+    {
+      "check": "fact_transactions loaded all rows",
+      "passed": true,
+      "detail": "50000"
+    },
+    {
+      "check": "missing amounts are NULL and flagged (never zero)",
+      "passed": true,
+      "detail": "740 NULL amounts, 740 flagged, 0 zero amounts"
+    },
+    {
+      "check": "fact rows resolve to a project and a date",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "check": "Task 2.3: original and rewritten queries return identical results",
+      "passed": true,
+      "detail": "923 rows"
+    }
+  ],
+  "all_passed": true
+}
