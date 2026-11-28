@@ -176,6 +176,7 @@ flowchart LR
     R1 --> G1
     R2 --> G1
     R3 --> G1
+    R4 --> G1
     G1 -->|pass| T1
     T1 --> G2
     G2 -->|pass| C1
@@ -184,8 +185,8 @@ flowchart LR
     G1 -. fail: run stops, reports only .-> X[No outputs written]
     G2 -. fail: run stops .-> X
     C1 --> W1
-    C2 --> W2
     R4 -.history merged via SCD2.-> W2
+    C2 --> W2
     C3 --> W3
     C3 --> W5
     C1 --> W4

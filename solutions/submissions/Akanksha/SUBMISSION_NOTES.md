@@ -14,8 +14,10 @@ pip install -r requirements.txt pyspark               # root requirements.txt ha
 | Task | Command (from repo root) | Expected result |
 |---|---|---|
 | 1.1 / 1.3 / 2.2 ETL | `python solutions/submissions/Akanksha/01_foundations/etl_pipeline.py` | ~1.4 s; writes `outputs/*_clean.csv`, `pipeline_summary.txt`, `dq_report_*.md`; exit 2 if the DQ gate blocks |
-| 4.3 DQ tests | `python -m pytest solutions/submissions/Akanksha/tests -v` | 17 passed |
-| 4.3 DQ CLI | `python solutions/submissions/Akanksha/04_infrastructure/dq_framework.py --stage clean` (or `--stage raw`) | summary + reports; exit 1 on a blocking failure |
+| 4.3 DQ tests | `python -m pytest solutions/submissions/Akanksha/tests -v` | 23 passed |
+| 4.3 DQ gate proof | `python solutions/submissions/Akanksha/04_infrastructure/dq_gate_demo.py [--docker]` | corrupts copies of the data 8 ways, runs the real pipeline, asserts it stops (exit 2) at the right stage with no clean output; 10 of 10 pass incl. the container |
+| 4.3 DQ CLI | `python solutions/submissions/Akanksha/04_infrastructure/dq_framework.py --stage clean` (or `--stage raw`) | summary + reports for all four datasets; exit 1 on a blocking failure |
+| 2.4 Power BI data | `python solutions/submissions/Akanksha/02_sql_and_viz/export_powerbi_data.py`, then follow `02_sql_and_viz/POWERBI_BUILD_GUIDE.md` | star-schema CSVs for building `outputs/presight_dashboard.pbix` (optional; the mockup PDF already satisfies the brief) |
 | 1.2 / 2.1 / 2.3 SQL | `python solutions/submissions/Akanksha/02_sql_and_viz/run_sql_workflow.py` | 15/15 checks pass (needs the ETL outputs first) |
 | 2.3 benchmark | `python solutions/submissions/Akanksha/02_sql_and_viz/benchmark_query_optimisation.py` | identical 923-row results; 18x on the nested-loop engine |
 | 3.1 Spark | `python solutions/submissions/Akanksha/03_big_data/spark_pipeline.py` | 5 Parquet tables in `outputs/spark/`; see Windows note below |
@@ -30,12 +32,13 @@ Notes: on Linux, run the container with `--user $(id -u):$(id -g)` if the host `
 | Area | Result | Evidence |
 |---|---|---|
 | ETL | 50,000 transactions in 1.4 s locally, 2.0 s in the container (target < 30 s) | `outputs/pipeline_summary.txt` |
-| DQ gate | 17 tests; 6 required + 3 bonus check types; gate blocks on duplicate key / orphan key / key column < 80% / negative amount / start > end / unflagged salary-level mismatch; a crashing check is a blocking failure | `tests/test_dq_gate.py`, `outputs/dq_report_*.md`, `outputs/dq_report_*_raw.md` |
+| DQ gate | 23 tests; 6 required + 3 bonus check types over **all four datasets including salary history**; gate blocks on duplicate key / orphan key / key column < 80% / negative amount / start > end / unflagged salary-level mismatch / broken salary chain / Hire row with a previous salary; a crashing check is a blocking failure | `tests/test_dq_gate.py`, `outputs/dq_report_*.md`, `outputs/dq_report_*_raw.md` |
+| DQ gate proof | 10 of 10 scenarios behave as expected: the real pipeline is run on corrupted copies of the data and stops with exit 2 at the right stage (raw or clean), writes no clean output, and leaves a DQ report. Includes the same scenario inside the Docker image | `outputs/results/Akanksha/04_infrastructure/dq_gate_proof.md` / `.json` |
 | SQL | Whole file runs on an empty DuckDB (46 statements); 15/15 assertions; bridge has 69,830 rows; 0 inverted / overlapping / gapped SCD2 periods | `outputs/results/Akanksha/02_sql_and_viz/sql_workflow_run.json` |
 | Query optimisation | Nested-loop row store: 164.6 ms to 9.0 ms = **18.3x** (indexes alone 16.0x, rewrite alone 0.71x). DuckDB ~1.0x. Same 923 rows in every variant | `query_benchmark.json`, `query_plans.txt` |
 | Spark | 99,996 events, 365 daily partitions 2025-01-01..2025-12-31, **no 2026 partition**; 55.7 s, ~1,800 events/s (Linux container, native writer); identical row counts to the Windows run | `outputs/results/Akanksha/03_big_data/spark_run_summary.json` |
 | Kafka | Live broker: 8,333 January events produced and consumed, 14 Critical forwarded, 14 confirmed on the broker's topic offset, 19.2 msg/s | `outputs/kafka/summary.json` |
-| Airflow | Scheduled run and manual run both succeeded (Airflow 2.7.3). Failure test (40% of `amount` nulled): gate raised, task went to retry, **no downstream task ran**, no clean outputs written | `outputs/pipeline_report_*.txt` |
+| Airflow | Scheduled run and manual runs succeeded (Airflow 2.7.3); the latest run covers all four datasets. Two failure tests (40% of `amount` nulled; a salary-history row for a non-existent employee): the gate raised, the task went to retry, **no downstream task ran**, no clean outputs written | `outputs/pipeline_report_*.txt`, `outputs/results/Akanksha/04_infrastructure/airflow_gate_failure_evidence.txt` |
 | Docker | Builds; runs as uid 10001; 488 MB (was 1.34 GB); task command works with no datasets mount; bad data makes the container exit 2 with no data outputs | commands in section 1 |
 
 ## 3. Deviations from the brief (and why)
@@ -48,7 +51,9 @@ Notes: on Linux, run the container with `--user $(id -u):$(id -g)` if the host `
 6. **Kafka `run` mode deletes and recreates the two topics** so counts are exact on a repeat run. Throughput is bounded by the mandated 50 ms sleep, not by the broker.
 7. **Airflow deployment uses `docker-compose.override.yml`** to mount my DAG instead of copying files into `starter_files/` (which must stay untouched). The earlier stray DAG in `starter_files/` was removed.
 8. **Transaction freshness shows as a WARNING** (latest transaction is 116 days old at the time of the run) because the dataset is a static extract. It is intentionally non-blocking.
-9. **Not delivered: Kubernetes and Azure.** Neither is part of the four pillars' tasks, so there is nothing to evaluate in the submission; these remain development areas.
+9. **Salary history DQ has no salary-vs-level band rule.** The bands describe current pay; historical pay drifts upward (618 of 1,826 rows are outside today's bands), so the rule would only add noise. Instead: salary-chain continuity, Hire/non-Hire previous-salary rules, a hard key on (employee, date, new salary), and a warn-only same-day duplicate check. The two injected Junior anomalies (EMP0356, EMP0900) are reported as warnings, not rewritten, because the history is the source of truth.
+10. **Dashboard: mockup PDF delivered, `.pbix` not.** A `.pbix` can only be saved from Power BI Desktop's UI; I did not fabricate one. `export_powerbi_data.py` and `POWERBI_BUILD_GUIDE.md` prepare everything to build it in about 15 minutes.
+11. **Not delivered: Kubernetes and Azure.** Neither is part of the four pillars' tasks, so there is nothing to evaluate in the submission; these remain development areas.
 
 ## 4. Panel feedback and what changed
 
@@ -57,7 +62,7 @@ Notes: on Linux, run the container with `--user $(id -u):$(id -g)` if the host `
 | Airflow DAG ran event data instead of the batch ETL, no schedule, gate could not fail | `03_big_data/airflow_dag.py`: `presight_etl_pipeline`, 06:00 Asia/Dubai, `max_active_runs=1`, retries 2 / 5 min, the 7 specified tasks with parallel extracts, a gate that raises, XCom report. Failure and success both run live |
 | Kafka streamed all 12 files, missed most of the spec | Rewritten: January file only, `produced_at`, key = `event_type`, 50 ms sleep, log every 100th, consumer forwards Critical escalations, `summary.json`; forwarded count verified against the broker |
 | ETL `run_data_quality_checks` was the unedited template; real checks were in a script the pipeline never called | One config-driven framework (`dq_config.yaml` + `dq_framework.py`) called by the ETL, the Airflow DAG and the container; gate runs at raw **and** clean stage |
-| DQ covered 4 of 6 check types, only on cleaned data, not extensible | All 6 + 3 bonus; configurable; `custom_rules` + `violation_expr` add a rule with zero code; new check type = one `@register_check` function |
+| DQ covered 4 of 6 check types, only on cleaned data, not extensible | All 6 + 3 bonus, on all four datasets incl. salary history; configurable; `custom_rules` + `violation_expr` add a rule with zero code; new check type = one `@register_check` function; `dq_gate_demo.py` proves the pipeline stops on 9 kinds of bad data |
 | Missing amounts set to zero without a flag | NULL + `is_amount_missing`; all other imputations flagged too |
 | Bridge table empty | Populated: 69,830 rows, all 500 managers present; asserted by the runner |
 | Same-day SCD2 change gave an inverted period | Same-day changes collapsed to the end-of-day state (chosen by salary chain); reproduced the original defect first (EMP0084: 2025-03-02 to 2025-03-01); validation queries V4 / V5 added; current salaries now match `employees.csv` for all 1,000 employees |
