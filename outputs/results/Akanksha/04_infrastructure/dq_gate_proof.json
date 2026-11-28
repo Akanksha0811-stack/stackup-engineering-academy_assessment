@@ -1,0 +1,342 @@
+{
+  "generated": "2026-11-29 00:19",
+  "all_passed": true,
+  "scenarios": [
+    {
+      "scenario": "baseline_good_data",
+      "description": "Untouched datasets",
+      "runner": "python",
+      "exit_code": 0,
+      "stage": null,
+      "blocking_checks": [],
+      "clean_outputs_written": [
+        "employees_clean.csv",
+        "employees_salary_history_clean.csv",
+        "projects_clean.csv",
+        "transactions_clean.csv"
+      ],
+      "checks": [
+        {
+          "check": "exit code == 0",
+          "passed": true
+        },
+        {
+          "check": "all 4 clean outputs written",
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "scenario": "duplicate_primary_key",
+      "description": "projects.project_id duplicated",
+      "runner": "python",
+      "exit_code": 2,
+      "stage": "raw",
+      "blocking_checks": [
+        "projects.uniqueness",
+        "transactions.referential_integrity"
+      ],
+      "clean_outputs_written": [],
+      "checks": [
+        {
+          "check": "exit code == 2",
+          "passed": true
+        },
+        {
+          "check": "blocked by projects.uniqueness",
+          "passed": true
+        },
+        {
+          "check": "stopped at the raw stage",
+          "passed": true
+        },
+        {
+          "check": "no clean data output written",
+          "passed": true
+        },
+        {
+          "check": "DQ report left on disk to explain why",
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "scenario": "orphan_foreign_key",
+      "description": "a transaction references a project that does not exist",
+      "runner": "python",
+      "exit_code": 2,
+      "stage": "raw",
+      "blocking_checks": [
+        "transactions.referential_integrity"
+      ],
+      "clean_outputs_written": [],
+      "checks": [
+        {
+          "check": "exit code == 2",
+          "passed": true
+        },
+        {
+          "check": "blocked by transactions.referential_integrity",
+          "passed": true
+        },
+        {
+          "check": "stopped at the raw stage",
+          "passed": true
+        },
+        {
+          "check": "no clean data output written",
+          "passed": true
+        },
+        {
+          "check": "DQ report left on disk to explain why",
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "scenario": "key_column_mostly_missing",
+      "description": "40% of transactions.amount missing (completeness 59% < 80% on a key column)",
+      "runner": "python",
+      "exit_code": 2,
+      "stage": "raw",
+      "blocking_checks": [
+        "transactions.completeness"
+      ],
+      "clean_outputs_written": [],
+      "checks": [
+        {
+          "check": "exit code == 2",
+          "passed": true
+        },
+        {
+          "check": "blocked by transactions.completeness",
+          "passed": true
+        },
+        {
+          "check": "stopped at the raw stage",
+          "passed": true
+        },
+        {
+          "check": "no clean data output written",
+          "passed": true
+        },
+        {
+          "check": "DQ report left on disk to explain why",
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "scenario": "negative_amount",
+      "description": "a transaction amount of -50 (passes the raw gate, caught at the clean gate)",
+      "runner": "python",
+      "exit_code": 2,
+      "stage": "clean",
+      "blocking_checks": [
+        "transactions.consistency",
+        "transactions.validity_numeric"
+      ],
+      "clean_outputs_written": [],
+      "checks": [
+        {
+          "check": "exit code == 2",
+          "passed": true
+        },
+        {
+          "check": "blocked by transactions.validity_numeric",
+          "passed": true
+        },
+        {
+          "check": "stopped at the clean stage",
+          "passed": true
+        },
+        {
+          "check": "no clean data output written",
+          "passed": true
+        },
+        {
+          "check": "DQ report left on disk to explain why",
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "scenario": "project_start_after_end",
+      "description": "a project whose start_date is after its end_date",
+      "runner": "python",
+      "exit_code": 2,
+      "stage": "clean",
+      "blocking_checks": [
+        "projects.consistency",
+        "projects.validity_date"
+      ],
+      "clean_outputs_written": [],
+      "checks": [
+        {
+          "check": "exit code == 2",
+          "passed": true
+        },
+        {
+          "check": "blocked by projects.consistency",
+          "passed": true
+        },
+        {
+          "check": "stopped at the clean stage",
+          "passed": true
+        },
+        {
+          "check": "no clean data output written",
+          "passed": true
+        },
+        {
+          "check": "DQ report left on disk to explain why",
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "scenario": "history_orphan_employee",
+      "description": "salary history row for an employee that does not exist",
+      "runner": "python",
+      "exit_code": 2,
+      "stage": "raw",
+      "blocking_checks": [
+        "employees_salary_history.referential_integrity"
+      ],
+      "clean_outputs_written": [],
+      "checks": [
+        {
+          "check": "exit code == 2",
+          "passed": true
+        },
+        {
+          "check": "blocked by employees_salary_history.referential_integrity",
+          "passed": true
+        },
+        {
+          "check": "stopped at the raw stage",
+          "passed": true
+        },
+        {
+          "check": "no clean data output written",
+          "passed": true
+        },
+        {
+          "check": "DQ report left on disk to explain why",
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "scenario": "history_broken_salary_chain",
+      "description": "a salary change that does not start from the previous salary",
+      "runner": "python",
+      "exit_code": 2,
+      "stage": "clean",
+      "blocking_checks": [
+        "employees_salary_history.consistency"
+      ],
+      "clean_outputs_written": [],
+      "checks": [
+        {
+          "check": "exit code == 2",
+          "passed": true
+        },
+        {
+          "check": "blocked by employees_salary_history.consistency",
+          "passed": true
+        },
+        {
+          "check": "stopped at the clean stage",
+          "passed": true
+        },
+        {
+          "check": "no clean data output written",
+          "passed": true
+        },
+        {
+          "check": "DQ report left on disk to explain why",
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "scenario": "history_hire_row_with_previous_salary",
+      "description": "a 'Hire' record that claims a previous salary",
+      "runner": "python",
+      "exit_code": 2,
+      "stage": "clean",
+      "blocking_checks": [
+        "employees_salary_history.consistency",
+        "employees_salary_history.custom_rules"
+      ],
+      "clean_outputs_written": [],
+      "checks": [
+        {
+          "check": "exit code == 2",
+          "passed": true
+        },
+        {
+          "check": "blocked by employees_salary_history.custom_rules",
+          "passed": true
+        },
+        {
+          "check": "stopped at the clean stage",
+          "passed": true
+        },
+        {
+          "check": "no clean data output written",
+          "passed": true
+        },
+        {
+          "check": "DQ report left on disk to explain why",
+          "passed": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "scenario": "duplicate_primary_key_in_docker",
+      "description": "projects.project_id duplicated (inside the container)",
+      "runner": "docker",
+      "exit_code": 2,
+      "stage": "raw",
+      "blocking_checks": [
+        "projects.uniqueness",
+        "transactions.referential_integrity"
+      ],
+      "clean_outputs_written": [],
+      "checks": [
+        {
+          "check": "exit code == 2",
+          "passed": true
+        },
+        {
+          "check": "blocked by projects.uniqueness",
+          "passed": true
+        },
+        {
+          "check": "stopped at the raw stage",
+          "passed": true
+        },
+        {
+          "check": "no clean data output written",
+          "passed": true
+        },
+        {
+          "check": "DQ report left on disk to explain why",
+          "passed": true
+        }
+      ],
+      "passed": true
+    }
+  ]
+}

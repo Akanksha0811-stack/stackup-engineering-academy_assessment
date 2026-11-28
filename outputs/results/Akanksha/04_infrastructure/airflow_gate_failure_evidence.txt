@@ -1,0 +1,31 @@
+Airflow DQ-gate failure test - captured from a real run (Airflow 2.7.3 in Docker), 2026-11-28
+==========================================================================================
+
+Command (inside presight-airflow-scheduler), pointing the DAG at a COPY of the datasets in which
+one employees_salary_history row names an employee that does not exist (EMP9999):
+
+    DATA_DIR=/tmp/bad_datasets OUTPUT_DIR=/tmp/bad_outputs \
+      airflow dags test presight_etl_pipeline 2026-11-21
+
+What happened (verbatim lines from the log, ANSI colour codes removed):
+
+  Marking task as SUCCESS. dag_id=presight_etl_pipeline, task_id=start
+  Marking task as SUCCESS. dag_id=presight_etl_pipeline, task_id=extract_projects
+  Marking task as SUCCESS. dag_id=presight_etl_pipeline, task_id=extract_employees
+  Marking task as SUCCESS. dag_id=presight_etl_pipeline, task_id=extract_transactions
+  WARNING - DQ FAIL [employees_salary_history/raw] referential_integrity: employee_id->employees.employee_id: 1 orphaned (e.g. EMP9999) [BLOCKING]
+  ERROR - Task failed with exception
+  dq_framework.DataQualityGateError: Data quality gate FAILED (raw stage): employees_salary_history.referential_integrity -> employee_id->employees.employee_id: 1 orphaned (e.g. EMP9999)
+  Marking task as UP_FOR_RETRY. dag_id=presight_etl_pipeline, task_id=validate_data_quality
+
+Result:
+  - validate_data_quality FAILED (DataQualityGateError is a ValueError, as the brief requires) and went to retry
+  - downstream tasks that ran (transform_and_enrich, load_to_output, generate_pipeline_report): 0
+  - clean data files written to the output folder: 0
+
+Earlier the same test was run with 40% of transactions.amount nulled: the gate raised on
+"transactions.completeness ... amount=0.591 (min 0.95) | CRITICAL (<80% on key column)" and the
+downstream tasks did not run.
+
+Reproduce: see SUBMISSION_NOTES.md section 1 (Airflow) and 04_infrastructure/dq_gate_demo.py (same
+scenarios without Airflow, plus the Docker container).
