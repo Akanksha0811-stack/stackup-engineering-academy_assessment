@@ -1,43 +1,50 @@
-﻿# Presight ETL Pipeline - Multi-stage build
+# Presight ETL pipeline - multi-stage, non-root image (Task 4.1)
 # Author: Akanksha Shreya
+#
+#   docker build -t presight-etl .
+#   docker run --rm -v "$(pwd)/outputs:/app/outputs" presight-etl     # <- the task's command; no datasets mount needed
+#
+# The three source datasets are BAKED INTO the image (the first version needed an extra
+# `-v datasets:/app/datasets`, which the task's run command does not provide). To run on
+# other data, override with -v <dir>:/app/datasets and/or -e DATA_DIR / OUTPUT_DIR.
 
-# ---- Stage 1: Builder ----
-# Installs dependencies into a virtual environment. Keeping this in a
-# separate stage means build tools and pip caches never make it into the
-# final image, reducing its size.
+# ---- Stage 1: builder -------------------------------------------------------
+# Installs the pinned dependencies into a virtualenv; compilers, pip caches and
+# build tooling never reach the final image.
 FROM python:3.11-slim AS builder
 
-WORKDIR /app
-
+WORKDIR /build
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements-etl.txt .
+RUN pip install --no-cache-dir -r requirements-etl.txt
 
-# ---- Stage 2: Runtime ----
-# Copies only the built virtual environment and application code from the
-# builder stage, resulting in a smaller final image with no build toolchain.
+# ---- Stage 2: runtime -------------------------------------------------------
 FROM python:3.11-slim AS runtime
 
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PATH="/opt/venv/bin:$PATH" \
+    DATA_DIR=/app/datasets \
+    OUTPUT_DIR=/app/outputs
+
+# Run as an unprivileged user, not root.
+RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin etl
 WORKDIR /app
 
 COPY --from=builder /opt/venv /opt/venv
-ENV PATH="/opt/venv/bin:$PATH"
 
-# NOTE: packaging the completed pipeline (Task 1.1/2.2), not the raw
-# starter stub, since the stub has unimplemented functions that produce
-# no output -- this container needs to genuinely run end to end.
+# The completed pipeline (Tasks 1.1 / 1.3 / 2.2) and the config-driven DQ framework it calls.
 COPY solutions/submissions/Akanksha/01_foundations/etl_pipeline.py .
-COPY solutions/submissions/Akanksha/04_infrastructure/docker_entrypoint.py .
+COPY solutions/submissions/Akanksha/04_infrastructure/dq_framework.py .
+COPY solutions/submissions/Akanksha/04_infrastructure/dq_config.yaml .
 
-# Pipeline reads these at runtime, with sensible defaults if not overridden
-# by `docker run -e DATA_DIR=... -e OUTPUT_DIR=...`
-ENV DATA_DIR=/app/datasets
-ENV OUTPUT_DIR=/app/outputs
+# Source data (the events stream is excluded by .dockerignore - the ETL does not use it).
+COPY datasets/projects.csv datasets/employees.csv datasets/transactions.json /app/datasets/
 
-RUN mkdir -p /app/datasets /app/outputs
+RUN mkdir -p /app/outputs && chown -R etl:etl /app
+USER etl
 
-ENTRYPOINT ["python", "docker_entrypoint.py"]
-
-
+# Exit code 0 = success, 2 = stopped by the data-quality gate.
+ENTRYPOINT ["python", "etl_pipeline.py"]

@@ -1,7 +1,8 @@
-﻿# Presight - Data Governance Document
+# Presight - Data Governance Document
 
 **Author:** Akanksha Shreya
 **Scope:** projects, employees, transactions, employees_salary_history
+**Status:** v2 - revised after panel feedback (conflicting permissions and classifications resolved; reasoning made explicit). Regulatory periods below are working assumptions to be confirmed by Legal / Compliance before adoption.
 
 ---
 
@@ -14,52 +15,59 @@
 | transactions | Finance/Procurement system | JSON | Near real-time | ~50,000 rows | ~100-300/day |
 | employees_salary_history | HRIS payroll module | CSV | Event-triggered | ~1,800 rows | Low, ~5-10/day |
 
+The platform event stream (`events_stream/*.jsonl`, ~100,000 events) is a fifth, operational dataset used by Spark and Kafka. It carries `user_id` (an employee identifier) and is governed as **Personal (pseudonymous)** with the same access and retention rules as `employees`; it is shown in the lineage but is not one of the four datasets this document classifies column by column.
+
 ---
 
 ## Section 2 - Data Classification
 
-Levels: Public, Internal, Confidential, Personal (PII).
+Levels: **Public** (shareable externally), **Internal** (internal use, no regulatory requirement), **Confidential** (restricted business data), **Personal (PII)** (identifies or relates to a person; regulation applies).
+
+Rules applied consistently across all four datasets (the first version contradicted itself here):
+
+1. **An employee identifier is personal data.** `employee_id` is a pseudonymous identifier - it cannot identify someone on its own, but anyone with the HR master table can re-identify it, so GDPR (Art. 4(5) pseudonymisation) and UAE PDPL still apply. Every column that carries an employee ID (`manager_id`, `project_manager_id`, `approved_by`) is therefore classified the same way. (Earlier, `approved_by` was PII while `employee_id` was Internal for the same value.)
+2. **Salary is personal AND confidential**, wherever it appears (`employees.salary`, `previous_salary`, `new_salary`). Earlier, `employees.salary` was only "Confidential" while the same figure in salary history was "PII + Confidential".
+3. No column in these four datasets is **Public**.
 
 ### projects
-| Column | Classification | Notes |
-|---|---|---|
-| project_id, project_name | Internal | |
-| department, status, priority, region | Internal | |
-| start_date, end_date, duration_days | Internal | |
-| budget, actual_cost, budget_variance | Confidential | Financial data |
-| project_manager_id | Internal | References employee_id |
+| Column | Classification | Regulation | Notes |
+|---|---|---|---|
+| project_id, project_name | Internal | - | |
+| department, status, priority, region | Internal | - | |
+| start_date, end_date, duration_days | Internal | - | |
+| budget, actual_cost, budget_variance, budget_utilisation_pct | Confidential | - | Financial data |
+| project_manager_id | Personal (pseudonymous ID) | GDPR, UAE PDPL | Rule 1 |
+| risk_level, is_over_budget, status_category | Internal | - | Derived |
 
 ### employees
-| Column | Classification | Regulation |
-|---|---|---|
-| employee_id | Internal | - |
-| full_name | Personal PII | GDPR, UAE PDPL |
-| email | Personal PII | GDPR, UAE PDPL |
-| department, role, level, region, status | Internal | - |
-| hire_date | Internal | - |
-| salary | Confidential | UAE PDPL |
-| manager_id | Internal | References employee_id |
-| years_experience | Internal | - |
+| Column | Classification | Regulation | Notes |
+|---|---|---|---|
+| employee_id, manager_id | Personal (pseudonymous ID) | GDPR, UAE PDPL | Rule 1 |
+| full_name | Personal PII | GDPR, UAE PDPL | Direct identifier |
+| email | Personal PII | GDPR, UAE PDPL | Direct identifier |
+| hire_date, years_experience | Personal PII | GDPR, UAE PDPL | Employment data about an identifiable person |
+| salary | Personal PII + Confidential | GDPR, UAE PDPL | Rule 2 |
+| department, role, level, region, status | Internal | - | Business attributes (become personal when combined with a name - access is controlled at table level) |
+| *_was_missing / *_was_invalid / salary_anomaly | Internal | - | ETL data-quality flags |
 
 ### transactions
-| Column | Classification | Notes |
-|---|---|---|
-| transaction_id, invoice_ref | Internal | |
-| project_id, vendor_id, vendor_name, category | Internal | |
-| amount, currency | Confidential | Financial data |
-| transaction_date | Internal | |
-| approved_by | Personal PII | GDPR, UAE PDPL |
-| payment_status | Internal | |
-| notes | Confidential | May contain sensitive commentary |
+| Column | Classification | Regulation | Notes |
+|---|---|---|---|
+| transaction_id, invoice_ref | Internal | - | |
+| project_id, vendor_id, vendor_name, category | Internal | - | |
+| amount, amount_aed, currency, is_amount_missing | Confidential | - | Financial data |
+| transaction_date, payment_status | Internal | - | |
+| approved_by, approver_name | Personal (pseudonymous ID) / Personal PII | GDPR, UAE PDPL | Rule 1; approver_name is a direct identifier |
+| notes | Confidential | - | Free text; may contain sensitive commentary |
 
 ### employees_salary_history
-| Column | Classification | Regulation |
-|---|---|---|
-| employee_id | Internal | - |
-| previous_salary, new_salary | Personal PII plus Confidential | GDPR, UAE PDPL |
-| previous_role, new_role, previous_level, new_level | Internal | |
-| effective_date | Internal | - |
-| change_type, change_reason | Confidential | |
+| Column | Classification | Regulation | Notes |
+|---|---|---|---|
+| employee_id | Personal (pseudonymous ID) | GDPR, UAE PDPL | Rule 1 |
+| previous_salary, new_salary | Personal PII + Confidential | GDPR, UAE PDPL | Rule 2 |
+| previous_role, new_role, previous_level, new_level | Personal PII | GDPR, UAE PDPL | Career history of an identifiable person |
+| effective_date | Personal PII | GDPR, UAE PDPL | Date of an employment event |
+| change_type, change_reason | Confidential | GDPR, UAE PDPL | Can reveal performance or disciplinary context |
 
 ---
 
@@ -70,36 +78,51 @@ Levels: Public, Internal, Confidential, Personal (PII).
 | projects | Head of PMO | Senior Data Engineer | PMO Director |
 | employees | Head of HR | HR Systems Administrator | Head of HR |
 | transactions | Head of Finance | Finance Data Analyst | Finance Director |
-| employees_salary_history | Head of HR | Payroll Lead | Head of HR plus Head of Finance |
+| employees_salary_history | Head of HR | Payroll Lead | Head of HR **and** Head of Finance (both must approve) |
 
-Owner vs Steward: the Data Owner is the accountable business role with ultimate decision authority - they decide who should have access and are answerable for misuse. The Data Steward implements that policy day to day - maintaining quality, managing access controls, applying retention actions. The Owner sets the rules, the Steward runs them.
+**Owner vs Steward, in my own words.** The Data Owner is the *accountable* business role: they decide who may use the data and what it may be used for, and they answer for misuse. The Data Steward is the *responsible* day-to-day role: they keep the data accurate, run the access list the Owner approved, apply retention, and raise quality issues. The Owner sets the rules; the Steward operates them; neither is the same as the Data Engineer, who builds the pipelines but owns no data.
 
 ---
 
 ## Section 4 - Retention Policy
 
-| Dataset | Retention period | Justification | Disposal method | Enforced by |
+| Dataset | Retention period | Justification (business need + regulation) | Disposal method | Enforced by |
 |---|---|---|---|---|
-| projects | 7 years after closure | Business: historical analysis. Regulatory: UAE commercial record-keeping norms | Archive after 2 years, delete after 7 | Senior Data Engineer |
-| employees | Employment plus 7 years post-termination | UAE Labour Law record retention requirements | Anonymise identifiers after window | HR Systems Administrator |
-| transactions | 7 years | UAE tax law FTA retention requirements | Archive after 2 years, delete after 7 | Finance Data Analyst |
-| employees_salary_history | 10 years after termination | See special consideration below | Archive, joint sign-off before disposal | Payroll Lead plus Head of Finance |
+| projects | 7 years after project closure | Business: year-on-year budget and delivery analysis. Regulation: carries financial figures that support accounting records (see transactions) | Archive after 2 years, delete after 7 | Senior Data Engineer (Steward) |
+| employees | Employment + 7 years after termination | Business: rehire, references, disputes. Regulation: UAE labour-law claims and end-of-service records; PDPL storage-limitation means no longer than needed, so identifiers are anonymised at the end | Anonymise identifiers (name, email, ID) after the window; keep non-identifying aggregates | HR Systems Administrator |
+| transactions | 7 years from transaction date | Business: audit, vendor disputes. Regulation: UAE tax record-keeping - Corporate Tax and VAT records must be kept for several years (working assumption: 7, the longest) | Archive after 2 years, delete after 7 | Finance Data Analyst |
+| employees_salary_history | **10 years after termination** | See below | Archive to restricted storage after 2 years; **joint HR + Finance sign-off** before any deletion | Payroll Lead, with Head of Finance |
 
-Special consideration - employees_salary_history.csv: this dataset carries a longer retention period than standard employee data because it supports two compliance needs: (1) UAE labour law - salary history is core evidence in end-of-service gratuity calculations and wage disputes, which can be raised years after termination; (2) tax and audit obligations - historical compensation may be needed for FTA audits that can look back several years. A 10-year post-termination retention window is a defensible conservative choice, and disposal should require joint HR and Finance sign-off rather than a unilateral delete.
+**Why the periods differ - the principle.** Retention = the *longest* applicable legal or business need, no longer, because PDPL and GDPR both limit storage to what is necessary. So each period traces to one driver: transactions and projects follow financial record-keeping (7 years); employees follow the employment relationship plus the claim window (employment + 7); salary history follows the longest claim window of all (10) because pay is the evidence in the disputes that surface latest.
+
+**Special consideration - employees_salary_history.csv.** It carries a longer period than other employee data because it supports two obligations that can arise years after someone leaves: (1) UAE labour law - salary history is the core evidence for end-of-service gratuity calculations and wage disputes; (2) tax and audit - historical compensation can be requested in FTA or external audits that look back several years. Ten years after termination is a deliberately conservative choice that outlasts both, and I would review it annually with Legal because a long period must itself be justified under PDPL storage limitation. After 2 years the data moves to restricted archive storage so the *exposure* shrinks even though the *period* is long. Deletion needs HR and Finance together because neither alone owns both the labour and the tax obligation.
 
 ---
 
 ## Section 5 - Access Control
 
+Access levels: `None`, `Read`, `Read + Write`, `Full (including delete)`. Superscripts explain the restriction behind a level; the table itself uses only the four allowed levels (the first version mixed in free text such as "Read, excl salary", which is how the contradictions crept in).
+
 | Persona | Projects | Employees | Transactions | Salary History |
 |---|---|---|---|---|
-| Data Engineer | Read plus Write | Read | Read plus Write | None |
-| BI Analyst | Read | Read, excl salary | Read | None |
-| Finance Team | Read | None | Read plus Write | Read, aggregated only |
-| HR Team | None | Full incl delete | None | Full incl delete |
-| Executive | Read | Read, excl salary | Read | None, aggregated reports only |
+| Data Engineer | Read + Write | Read ¹ | Read + Write | None ² |
+| BI Analyst | Read | Read ¹ | Read | None |
+| Finance Team | Read | None | Read + Write | None ³ |
+| HR Team | None | Read + Write ⁴ | None | Read + Write ⁴ |
+| Executive | Read | Read ¹ | Read | None ³ |
 
-Justification (least privilege): Data Engineers need write access to projects and transactions for pipeline work but no legitimate need for salary history. BI Analysts need employee data for headcount reporting but never individual salary figures. Finance owns transactions but has no operational need for individual employee records, and their salary history visibility is aggregated only since compensation decisions sit with HR. HR Team is the only persona with full salary history access since compensation administration is their core function, though this access should be logged and periodically reviewed. Executives get broad read visibility for oversight but receive compensation insight only through approved aggregated reports.
+¹ **Masked view**: salary, email, hire_date and years_experience are excluded; identifiers pseudonymised outside production. Only HR sees the unmasked table.
+² **Human** data engineers have no interactive access. The warehouse SCD2 load needs salary history, so it runs under a dedicated service account approved by the Head of HR **and** Head of Finance (the dataset's approvers); its use is logged.
+³ **No table access.** Finance and Executives receive compensation *insight* only through HR-approved aggregated reports (a report is not access to the table - the first version listed "None, aggregated reports only", which contradicted itself).
+⁴ **Write, never delete.** Salary history is append-only (a change is a new row), and employee records are corrected, not erased. Nobody holds `Full (including delete)` on either dataset: deletion happens only through the retention process in Section 4 (anonymisation / joint-sign-off disposal), executed by the Steward's service account. This resolves the earlier conflict where HR had "Full incl delete" on salary history while Section 4 required joint sign-off.
+
+**Why these levels (least privilege - each persona gets the minimum its job needs):**
+- *Data Engineer* writes projects and transactions because the pipelines load them; reads only the masked employee view because pipelines need keys, not salaries.
+- *BI Analyst* reads for reporting and has no write path - dashboards must not alter source data.
+- *Finance Team* owns transactions (so Read + Write) and has no operational reason to see individual employees; payroll cost reaches them as an approved aggregate.
+- *HR Team* is the only persona that works with compensation, so it is the only one with salary history, with logging and quarterly access review.
+- *Executive* gets oversight (read) of projects and transactions and the masked employee view, nothing more.
+- *Cross-check:* every cell above agrees with Section 3 (approvers), Section 2 (anything PII/confidential is masked or None) and Section 4 (no one can delete outside the retention process).
 
 ---
 
@@ -112,58 +135,73 @@ flowchart LR
         S2[HRIS]
         S3[Finance/Procurement]
         S4[HRIS Payroll Module]
+        S5[Platform event stream]
     end
     subgraph Raw["Raw Datasets"]
         R1[projects.csv]
         R2[employees.csv]
         R3[transactions.json]
         R4[employees_salary_history.csv]
+        R5[events_2025_*.jsonl]
     end
+    G1{{"DQ gate 1 - RAW<br/>completeness, uniqueness,<br/>referential integrity BLOCK"}}
+    T1["Transform / clean<br/>(etl_pipeline.py)<br/>flags, no silent zero-fill"]
+    G2{{"DQ gate 2 - CLEAN<br/>all 6 check types BLOCK"}}
     subgraph Clean["Cleaned Datasets"]
         C1[projects_clean.csv]
         C2[employees_clean.csv]
         C3[transactions_clean.csv]
     end
-    subgraph DQ["DQ Framework"]
-        Q1{{Configurable checks}}
-    end
-    subgraph Warehouse["Star Schema Warehouse"]
+    subgraph Warehouse["Star Schema Warehouse (DuckDB)"]
         W1[(dim_project)]
         W2[(dim_employee SCD2)]
         W3[(dim_vendor)]
         W4[(dim_date)]
         W5[(fact_transactions)]
+        W6[(bridge_employee_project)]
     end
     subgraph Reporting["Reporting Layer"]
-        B1[SQL Business Queries]
+        B1[SQL business queries]
         B2[Dashboard]
-        B3[Spark Aggregations]
-        B4[Kafka Live Streams]
+        B3["Spark aggregations (UTC)"]
+        B4[Kafka: January stream]
     end
+    AF[Airflow presight_etl_pipeline<br/>06:00 Asia/Dubai]
+
     S1 --> R1
     S2 --> R2
     S3 --> R3
     S4 --> R4
-    R1 --> C1
-    R2 --> C2
-    R3 --> C3
-    R4 -.merged via SCD2.-> W2
-    C1 --> Q1
-    C2 --> Q1
-    C3 --> Q1
-    Q1 -->|pass| W1
-    Q1 -->|pass| W2
-    Q1 -->|pass| W5
+    S5 --> R5
+    R1 --> G1
+    R2 --> G1
+    R3 --> G1
+    G1 -->|pass| T1
+    T1 --> G2
+    G2 -->|pass| C1
+    G2 -->|pass| C2
+    G2 -->|pass| C3
+    G1 -. fail: run stops, reports only .-> X[No outputs written]
+    G2 -. fail: run stops .-> X
+    C1 --> W1
+    C2 --> W2
+    R4 -.history merged via SCD2.-> W2
     C3 --> W3
+    C3 --> W5
     C1 --> W4
+    C1 --> W6
+    R5 --> W6
     W1 --> B1
     W2 --> B1
     W3 --> B1
     W4 --> B1
     W5 --> B1
+    W6 --> B1
     B1 --> B2
-    W5 --> B3
-    R3 --> B4
+    R5 --> B3
+    R5 --> B4
+    AF -. orchestrates .-> G1
+    AF -. orchestrates .-> T1
 ```
 
-Transformations happen raw to clean (null handling, type casting, derived columns) and clean to warehouse (SCD2 versioning, surrogate keys, dimensional modelling). Quality checks are applied by the DQ framework between cleaned CSVs and the warehouse load, making it a genuine control point rather than a downstream audit step.
+**Where transformations happen:** raw to clean (type casting, null handling with explicit flags, derived columns, enrichment joins), and clean to warehouse (SCD2 versioning with same-day-change collapsing, surrogate keys, bridge population). **Where quality checks are applied:** *twice*, from one config (`dq_config.yaml`). Gate 1 runs on the raw extract and blocks only on structural failures (missing key columns, duplicate keys, orphan keys) while profiling everything else; gate 2 runs on the cleaned data and blocks on everything the cleaning step is supposed to have fixed. A blocking failure stops the pipeline before any output is written. The same checks run in the standalone script, the Docker image and the Airflow DAG because there is only one implementation.

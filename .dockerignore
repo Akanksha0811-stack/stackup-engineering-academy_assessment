@@ -1,5 +1,7 @@
-﻿outputs/
+# Build context: keep it to what the ETL image needs (datasets/*.csv|json, the 3 ETL files).
+outputs/
 .git/
+.github/
 __pycache__/
 *.pyc
 venv/
@@ -11,3 +13,12 @@ venv/
 .idea/
 *.log
 .DS_Store
+
+# Not used by the ETL image
+datasets/events_stream/
+hazmat-agent-demo/
+prototype/
+docs/
+tasks/
+starter_files/
+graphify-out/

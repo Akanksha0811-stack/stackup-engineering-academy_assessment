@@ -1,0 +1,85 @@
+# Submission Notes - Akanksha Shreya
+
+Reassessment version. Everything below was run, and the evidence files are listed next to each claim. Where the result is not what the brief hoped for, it says so.
+
+## 1. How to run everything
+
+Prerequisites: Python 3.9+ (tested on 3.14 locally, 3.11 in Docker, 3.8 in the Airflow image), Docker Desktop, Java 17 for local Spark.
+
+```bash
+python -m venv .venv && . .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt pyspark               # root requirements.txt has no PySpark line
+```
+
+| Task | Command (from repo root) | Expected result |
+|---|---|---|
+| 1.1 / 1.3 / 2.2 ETL | `python solutions/submissions/Akanksha/01_foundations/etl_pipeline.py` | ~1.4 s; writes `outputs/*_clean.csv`, `pipeline_summary.txt`, `dq_report_*.md`; exit 2 if the DQ gate blocks |
+| 4.3 DQ tests | `python -m pytest solutions/submissions/Akanksha/tests -v` | 17 passed |
+| 4.3 DQ CLI | `python solutions/submissions/Akanksha/04_infrastructure/dq_framework.py --stage clean` (or `--stage raw`) | summary + reports; exit 1 on a blocking failure |
+| 1.2 / 2.1 / 2.3 SQL | `python solutions/submissions/Akanksha/02_sql_and_viz/run_sql_workflow.py` | 15/15 checks pass (needs the ETL outputs first) |
+| 2.3 benchmark | `python solutions/submissions/Akanksha/02_sql_and_viz/benchmark_query_optimisation.py` | identical 923-row results; 18x on the nested-loop engine |
+| 3.1 Spark | `python solutions/submissions/Akanksha/03_big_data/spark_pipeline.py` | 5 Parquet tables in `outputs/spark/`; see Windows note below |
+| 3.2 Kafka | `docker compose up -d zookeeper kafka` then `python solutions/submissions/Akanksha/03_big_data/kafka_streaming.py run` | resets topics, ~7 min, writes `outputs/kafka/summary.json` |
+| 3.3 Airflow | `docker compose up -d` then `docker exec presight-airflow-scheduler airflow dags trigger presight_etl_pipeline`; UI at http://localhost:8081 (admin / admin) | DAG `presight_etl_pipeline`, report in `outputs/pipeline_report_*.txt` |
+| 4.1 Docker | `docker build -t presight-etl .` then `docker run --rm -v "$(pwd)/outputs:/app/outputs" presight-etl` | **no datasets mount needed**; or `docker compose run --rm etl` |
+
+Notes: on Linux, run the container with `--user $(id -u):$(id -g)` if the host `outputs/` is not writable by uid 10001. Local Spark on Windows needs `JAVA_HOME` set to a path **without spaces** (use the 8.3 short path) and falls back to a pandas/pyarrow writer when `winutils` is absent; on Linux/Docker it uses Spark's native writer.
+
+## 2. Evidence (what was actually run)
+
+| Area | Result | Evidence |
+|---|---|---|
+| ETL | 50,000 transactions in 1.4 s locally, 2.0 s in the container (target < 30 s) | `outputs/pipeline_summary.txt` |
+| DQ gate | 17 tests; 6 required + 3 bonus check types; gate blocks on duplicate key / orphan key / key column < 80% / negative amount / start > end / unflagged salary-level mismatch; a crashing check is a blocking failure | `tests/test_dq_gate.py`, `outputs/dq_report_*.md`, `outputs/dq_report_*_raw.md` |
+| SQL | Whole file runs on an empty DuckDB (46 statements); 15/15 assertions; bridge has 69,830 rows; 0 inverted / overlapping / gapped SCD2 periods | `outputs/results/Akanksha/02_sql_and_viz/sql_workflow_run.json` |
+| Query optimisation | Nested-loop row store: 164.6 ms to 9.0 ms = **18.3x** (indexes alone 16.0x, rewrite alone 0.71x). DuckDB ~1.0x. Same 923 rows in every variant | `query_benchmark.json`, `query_plans.txt` |
+| Spark | 99,996 events, 365 daily partitions 2025-01-01..2025-12-31, **no 2026 partition**; 55.7 s, ~1,800 events/s (Linux container, native writer); identical row counts to the Windows run | `outputs/results/Akanksha/03_big_data/spark_run_summary.json` |
+| Kafka | Live broker: 8,333 January events produced and consumed, 14 Critical forwarded, 14 confirmed on the broker's topic offset, 19.2 msg/s | `outputs/kafka/summary.json` |
+| Airflow | Scheduled run and manual run both succeeded (Airflow 2.7.3). Failure test (40% of `amount` nulled): gate raised, task went to retry, **no downstream task ran**, no clean outputs written | `outputs/pipeline_report_*.txt` |
+| Docker | Builds; runs as uid 10001; 488 MB (was 1.34 GB); task command works with no datasets mount; bad data makes the container exit 2 with no data outputs | commands in section 1 |
+
+## 3. Deviations from the brief (and why)
+
+1. **`amount_aed` is NULL, not 0.0, for missing amounts.** The brief says nulls to 0.0; zero-filling silently dragged down every average (panel finding). They stay NULL with an `is_amount_missing` flag (740 rows). Projects' missing budget / actual cost *are* replaced by 0 as the brief says, but flagged, and derived percentages stay NULL.
+2. **Docker installs `requirements-etl.txt`, not the root `requirements.txt`.** The root file carries Airflow, Kafka, great-expectations and more that the ETL never imports; installing it produced a 1.34 GB, unpinned image. The ETL file pins three packages.
+3. **Docker runs `etl_pipeline.py`**, the completed pipeline, not the `etl_starter.py` stub (the stub's functions are unimplemented).
+4. **Query optimisation >= 10x is demonstrated on a nested-loop engine (SQLite, no indexes, automatic indexing off), not on DuckDB.** DuckDB's optimiser already produces the efficient plan, so nothing can speed it up (1.0x). Attribution is stated: the indexes give ~16x; the rewrite adds ~1.15x on top and is *slower* (0.71x) without indexes.
+5. **Escalation matching is one-to-one FIFO**, not the hint's left join (which lets one resolution close several escalations). 871 escalations remain open and 835 resolution events have no earlier open escalation in their project; they are reported, not forced into a match.
+6. **Kafka `run` mode deletes and recreates the two topics** so counts are exact on a repeat run. Throughput is bounded by the mandated 50 ms sleep, not by the broker.
+7. **Airflow deployment uses `docker-compose.override.yml`** to mount my DAG instead of copying files into `starter_files/` (which must stay untouched). The earlier stray DAG in `starter_files/` was removed.
+8. **Transaction freshness shows as a WARNING** (latest transaction is 116 days old at the time of the run) because the dataset is a static extract. It is intentionally non-blocking.
+9. **Not delivered: Kubernetes and Azure.** Neither is part of the four pillars' tasks, so there is nothing to evaluate in the submission; these remain development areas.
+
+## 4. Panel feedback and what changed
+
+| Panel finding | Fix |
+|---|---|
+| Airflow DAG ran event data instead of the batch ETL, no schedule, gate could not fail | `03_big_data/airflow_dag.py`: `presight_etl_pipeline`, 06:00 Asia/Dubai, `max_active_runs=1`, retries 2 / 5 min, the 7 specified tasks with parallel extracts, a gate that raises, XCom report. Failure and success both run live |
+| Kafka streamed all 12 files, missed most of the spec | Rewritten: January file only, `produced_at`, key = `event_type`, 50 ms sleep, log every 100th, consumer forwards Critical escalations, `summary.json`; forwarded count verified against the broker |
+| ETL `run_data_quality_checks` was the unedited template; real checks were in a script the pipeline never called | One config-driven framework (`dq_config.yaml` + `dq_framework.py`) called by the ETL, the Airflow DAG and the container; gate runs at raw **and** clean stage |
+| DQ covered 4 of 6 check types, only on cleaned data, not extensible | All 6 + 3 bonus; configurable; `custom_rules` + `violation_expr` add a rule with zero code; new check type = one `@register_check` function |
+| Missing amounts set to zero without a flag | NULL + `is_amount_missing`; all other imputations flagged too |
+| Bridge table empty | Populated: 69,830 rows, all 500 managers present; asserted by the runner |
+| Same-day SCD2 change gave an inverted period | Same-day changes collapsed to the end-of-day state (chosen by salary chain); reproduced the original defect first (EMP0084: 2025-03-02 to 2025-03-01); validation queries V4 / V5 added; current salaries now match `employees.csv` for all 1,000 employees |
+| SQL could not run start to finish | Section 4 creates its source tables; script is re-runnable; `run_sql_workflow.py` runs it on an empty DB and asserts |
+| 10x optimisation not demonstrated | 18.3x measured and reproducible, with honest attribution (see deviation 4) |
+| Spark 2026 partition | Root cause: timestamps bucketed in the machine's UTC+4 zone. Session and driver pinned to UTC, plus a check that fails the run if any date is outside 2025 |
+| One resolution closed several escalations | One-to-one FIFO matching, verified from the written output (1,098 closed by 1,098 distinct resolutions, 0 negative durations) |
+| Spark task only checked output folders existed | Every table is read back from disk and its row count compared; escalation and partition invariants asserted |
+| Access matrix had conflicting permissions; could not explain retention / access | Governance doc v2: four allowed access levels with footnotes, no delete outside the retention process, consistent classification, written reasoning for every retention period and persona |
+| Container needed an undocumented datasets mount | Datasets baked in; task command verified without a mount; run instructions above |
+| Container ran as root; image large; requirements unpinned | uid 10001; pinned minimal requirements; 488 MB |
+| No notes; deviations undocumented; results reported as verified when the checks could not fail | This file; section 3 lists every deviation; section 2 lists evidence; the tests show the checks can fail |
+
+## 5. Interview crib: how to add a DQ test without changing code
+
+Open `04_infrastructure/dq_config.yaml`, find the dataset, and add an entry. Examples: a new range under `numeric_ranges`; a new allowed set under `allowed_values`; or a free-form rule under `custom_rules`:
+
+```yaml
+custom_rules:
+  - name: no_project_over_1m_budget
+    violation_expr: "budget > 1000000"   # rows matching this are violations
+    blocking: true                       # false = warning only
+```
+
+Which checks block, and at which stage, is decided by the `stages:` block in the same file. `tests/test_dq_gate.py::test_new_rule_added_by_config_only` proves it.

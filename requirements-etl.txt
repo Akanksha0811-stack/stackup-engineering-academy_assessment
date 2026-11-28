@@ -1,0 +1,7 @@
+# Pinned, minimal runtime dependencies for the containerised ETL (Task 4.1).
+# The root requirements.txt also carries Airflow, Kafka, great-expectations, SQLAlchemy ...
+# that the ETL never imports; installing it made the first image 1.34 GB and unreproducible
+# (unpinned). Only what etl_pipeline.py + dq_framework.py import is installed here.
+numpy==1.26.4
+pandas==2.2.3
+PyYAML==6.0.2
