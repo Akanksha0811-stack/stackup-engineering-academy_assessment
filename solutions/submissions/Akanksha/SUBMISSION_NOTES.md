@@ -53,7 +53,6 @@ Notes: on Linux, run the container with `--user $(id -u):$(id -g)` if the host `
 8. **Transaction freshness shows as a WARNING** (latest transaction is 116 days old at the time of the run) because the dataset is a static extract. It is intentionally non-blocking.
 9. **Salary history DQ has no salary-vs-level band rule.** The bands describe current pay; historical pay drifts upward (618 of 1,826 rows are outside today's bands), so the rule would only add noise. Instead: salary-chain continuity, Hire/non-Hire previous-salary rules, a hard key on (employee, date, new salary), and a warn-only same-day duplicate check. The two injected Junior anomalies (EMP0356, EMP0900) are reported as warnings, not rewritten, because the history is the source of truth.
 10. **Dashboard: both mockup PDF and `outputs/presight_dashboard.pbix` delivered.** The `.pbix` was generated as a Power BI project by `build_powerbi_project.py` (star-schema model, 3 relationships, 6 measures, 12 visuals), opened in Power BI Desktop and saved as `.pbix` with the data embedded. KPIs were checked against the source data (264.25M budget, 226.87M spend, 29.0% variance, 50,000 transactions). The `.pbix` is a data snapshot; to rebuild it, run `export_powerbi_data.py` and follow `POWERBI_BUILD_GUIDE.md`.
-11. **Not delivered: Kubernetes and Azure.** Neither is part of the four pillars' tasks, so there is nothing to evaluate in the submission; these remain development areas.
 
 ## 4. Panel feedback and what changed
 
