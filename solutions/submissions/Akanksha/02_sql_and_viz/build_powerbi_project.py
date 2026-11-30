@@ -244,21 +244,21 @@ def write_report(rp, author, date):
                       "Actual Spend vs Budget by Department (Q1)",
                       order=[order_by("Measure", "dim_project", "Total Actual Spend")])); z += 1000
 
-    vcs.append(visual(642, 168, 622, 178, z, "lineChart",
+    vcs.append(visual(642, 168, 622, 300, z, "lineChart",
                       [col("dim_date", "year_month"), col("fact_transactions", "category"), meas("fact_transactions", "Transaction Spend")],
                       {"Category": [{"queryRef": "dim_date.year_month", "active": True}],
                        "Series": [{"queryRef": "fact_transactions.category"}],
                        "Y": [{"queryRef": "fact_transactions.Transaction Spend"}]},
                       "Monthly Transaction Spend by Category (Q5)")); z += 1000
 
-    vcs.append(visual(642, 360, 270, 300, z, "donutChart",
+    vcs.append(visual(498, 484, 300, 300, z, "donutChart",
                       [col("dim_vendor", "vendor_group"), meas("fact_transactions", "Transaction Spend")],
                       {"Category": [{"queryRef": "dim_vendor.vendor_group", "active": True}],
                        "Y": [{"queryRef": "fact_transactions.Transaction Spend"}]},
                       "Vendor Concentration: Top 5 + Other (Q3)",
                       order=[order_by("Measure", "fact_transactions", "Transaction Spend")])); z += 1000
 
-    vcs.append(visual(928, 360, 336, 300, z, "tableEx",
+    vcs.append(visual(814, 484, 450, 300, z, "tableEx",
                       [col("dim_project", "project_id"), col("dim_project", "project_name"),
                        meas("dim_project", "Total Budget"), meas("dim_project", "Budget Variance (Total)")],
                       {"Values": [{"queryRef": "dim_project.project_id"}, {"queryRef": "dim_project.project_name"},
@@ -266,8 +266,8 @@ def write_report(rp, author, date):
                       "Top 10 Projects by Budget Variance",
                       order=[order_by("Measure", "dim_project", "Budget Variance (Total)")], filters=top10_filter())); z += 1000
 
-    for (prop, title), x in zip((("region", "Region"), ("status", "Project Status"), ("start_year", "Year (project start)")), (16, 218, 420)):
-        vcs.append(visual(x, 484, 196, 176, z, "slicer", [col("dim_project", prop)],
+    for (prop, title), x in zip((("region", "Region"), ("status", "Project Status"), ("start_year", "Year (project start)")), (16, 174, 332)):
+        vcs.append(visual(x, 484, 150, 300, z, "slicer", [col("dim_project", prop)],
                           {"Values": [{"queryRef": "dim_project.%s" % prop, "active": True}]}, title)); z += 1000
 
     title_cfg = {"name": g(), "layouts": [{"id": 0, "position": {"x": 16, "y": 8, "z": z, "width": 1248, "height": 44, "tabOrder": z}}],
@@ -284,7 +284,7 @@ def write_report(rp, author, date):
             "settings": {"useStylableVisualContainerHeader": True, "defaultFilterActionIsDataFilter": True, "useEnhancedTooltips": False}}),
         "filters": "[]", "layoutOptimization": 0,
         "sections": [{"config": "{}", "displayName": "Spend Performance", "displayOption": 1, "filters": "[]",
-                      "height": 720.0, "name": "ReportSection" + g().replace("-", "")[:12],
+                      "height": 800.0, "name": "ReportSection" + g().replace("-", "")[:12],
                       "visualContainers": vcs, "width": 1280.0}],
     }
     w(os.path.join(rp, "report.json"), json.dumps(report, indent=2))
