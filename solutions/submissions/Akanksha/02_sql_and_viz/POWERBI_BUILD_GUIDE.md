@@ -1,47 +1,40 @@
 # Power BI build guide - Task 2.4 (`outputs/presight_dashboard.pbix`)
 
 The brief accepts a `.pbix` **or** an annotated mockup; `outputs/dashboard_mockup.pdf` already covers the mockup option.
-This guide is for adding the `.pbix` as well (about 15 minutes). A `.pbix` can only be saved from Power BI Desktop itself.
+A `.pbix` can only be written by Power BI Desktop itself, so the scripts below generate a complete **Power BI Project (PBIP)**
+(model, relationships, measures and every required visual) and you open it and use *Save as*.
 
-## 1. Get the data
+## 1. Generate the project (about 1 minute)
 ```bash
-python solutions/submissions/Akanksha/02_sql_and_viz/export_powerbi_data.py
+# from the repo root, after the ETL has produced outputs/*_clean.csv
+python solutions/submissions/Akanksha/02_sql_and_viz/export_powerbi_data.py --out C:\pbi_build\data
+python solutions/submissions/Akanksha/02_sql_and_viz/build_powerbi_project.py --data-dir C:\pbi_build\data --out C:\pbi_build\project
 ```
-Writes 6 CSVs to `outputs/results/Akanksha/02_sql_and_viz/powerbi_data/`. In Power BI Desktop: **Get data > Text/CSV**, load all six
-(`fact_transactions`, `dim_project`, `dim_vendor`, `dim_date`, `dim_employee`, `bridge_employee_project`).
+`--data-dir` must stay where it is: it becomes the `DataFolder` parameter the model reads the CSVs from (Transform data > Edit
+parameters changes it later).
 
-## 2. Model (Model view)
-| From (many) | To (one) | Column |
+## 2. Open and save
+1. Double-click `C:\pbi_build\project\presight_dashboard.pbip` (or Power BI Desktop > Open > Browse this device).
+   Accept a prompt to enable the Power BI Project preview if shown. Wait for the data to load (50,000 rows).
+2. **File > Save as** and save as `outputs\presight_dashboard.pbix` in this repo (Save as converts the project to a single `.pbix`).
+3. Commit: `git add outputs/presight_dashboard.pbix && git commit -m "Task 2.4: Power BI dashboard (.pbix)"`.
+
+## 3. What the project contains
+Model (many-to-one, single direction): `fact_transactions` -> `dim_project`, `dim_vendor`, `dim_date`.
+
+| Required visual (brief) | Built as | Check value |
 |---|---|---|
-| fact_transactions | dim_project | project_key |
-| fact_transactions | dim_vendor | vendor_key |
-| fact_transactions | dim_date | date_key |
+| 4 KPI cards | Total Budget, Total Actual Spend, % Over-Budget Projects, Total Transactions | **264,250,000** / **226,866,407** / **29.0%** / **50,000** |
+| Bar chart (Q1) | Clustered bar by `dim_project[department]`: Total Budget vs Total Actual Spend | |
+| Line chart (Q5) | `dim_date[year_month]` x `fact_transactions[category]`, Transaction Spend | |
+| Table | Top 10 projects by Budget Variance (Top N filter on `project_id`) | 10 rows |
+| Donut (Q3) | `dim_vendor[vendor_group]` = top 5 vendors + "Other" | 6 slices |
+| Slicers | Region, Project Status, Year (project start year) | all visuals respond |
+| Title text box | "Presight - Project Spend Performance \| Akanksha Shreya \| <date>" | |
 
-Leave `dim_employee` and the bridge unrelated (not needed for this page). Cross-filter direction: single.
+Missing transaction amounts are **NULL, not zero** (flagged in `is_amount_missing`), so totals and averages are not biased.
+Total transaction spend is 3,095,911,173 AED (740 transactions have no amount and are excluded from it).
 
-## 3. Measures (Modeling > New measure)
-```DAX
-Total Budget       = SUM ( dim_project[budget] )
-Total Actual Spend = SUM ( dim_project[actual_cost] )
-% Over Budget      = DIVIDE ( CALCULATE ( COUNTROWS ( dim_project ), dim_project[is_over_budget] = TRUE () ), COUNTROWS ( dim_project ) )
-Total Transactions = COUNTROWS ( fact_transactions )
-Transaction Spend  = SUM ( fact_transactions[amount] )
-```
-Missing transaction amounts are **NULL, not zero** (flagged in `is_amount_missing`), so `SUM` ignores them correctly and an average is not biased.
-
-## 4. Visuals (one page; each row is a required visual from the brief)
-| Required visual | Build | Check value |
-|---|---|---|
-| KPI cards x4 | Card visuals: Total Budget, Total Actual Spend, % Over Budget, Total Transactions | **264,250,000** / **226,866,407** / **29.0%** / **50,000** |
-| Bar chart (Q1) | Clustered bar: Axis `dim_project[department]`, Values Total Budget + Total Actual Spend | departments over 90% of budget appear on top |
-| Line chart (Q5) | Line: Axis `dim_date[year_month]`, Legend `fact_transactions[category]`, Values Transaction Spend | one line per category |
-| Table: top 10 by budget variance | Table: project_id, project_name, department, budget, actual_cost, budget_variance. Filter pane: `budget_variance` **Top N = 10 by budget_variance** | 10 rows |
-| Donut (Q3) | Donut: Legend `dim_vendor[vendor_group]` (top 5 + "Other"), Values Transaction Spend | 6 slices |
-| Slicers | `dim_project[region]`, `dim_project[status]`, `dim_date[year]` | all visuals respond |
-
-Total spend across all transactions is 3,095,911,173 AED (740 transactions have no amount and are excluded from it).
-
-## 5. Finish
-- Insert > Text box at the top: **"Presight - Project Spend Performance | Akanksha Shreya | <date>"** (required by the brief).
-- File > Save as > `outputs/presight_dashboard.pbix`. Optionally File > Export > PDF to refresh the PDF.
-- Commit it: `git add outputs/presight_dashboard.pbix && git commit -m "Task 2.4: Power BI dashboard (.pbix)"`.
+## 4. If something looks wrong
+The project files are text (TMDL + `report.json`), so a problem can be fixed in the generator and re-run. If Desktop reports a
+visual error, open the visual's field wells and re-drag the fields, then Save as as above.
