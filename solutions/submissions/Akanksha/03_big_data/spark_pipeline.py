@@ -1,51 +1,56 @@
 """
 =============================================================
 StackUp Engineering Academy — Data Engineering Assessment
-Starter File: spark_starter.py
+Spark events pipeline (Author: Akanksha Shreya)
 Pillar: Big Data Processing — Task 3.1
 =============================================================
 
-SCENARIO
---------
-The events_stream/ folder contains a growing log of platform events emitted
-by the project management system (status changes, logins, escalations,
-document uploads, meetings, budget updates, task completions).
-
-New event files will be added monthly (events_2025_01.jsonl, events_2025_02.jsonl, ...).
-Your pipeline must process ALL files in the folder, not just one.
-
-Your job is to use PySpark to process the events at scale and produce four
-aggregated output tables that feed the executive analytics dashboard.
+WHAT IT DOES
+------------
+Processes every monthly events file (datasets/events_stream/events_*.jsonl, 12 files,
+~100,000 events) with PySpark and writes five aggregated Parquet tables to outputs/spark/.
+Each table is read back from disk after writing and its row count is checked, and the
+partitions are verified (see verify_* below).
 
 TASKS
 -----
-  Task 3.1a → Load and parse all JSONL files from events_stream/
-  Task 3.1b → Clean and validate the event schema
-  Task 3.1c → Produce four aggregated output DataFrames (see below)
-  Task 3.1d → Write outputs in Parquet format to outputs/spark/
+  Task 3.1a → Load and parse all JSONL files (explicit StructType schema, MapType payload)
+  Task 3.1b → Validate and clean: drop null ids, de-duplicate event_id, derive date columns
+  Task 3.1c → Produce the five aggregated output tables (below)
+  Task 3.1d → Write Parquet to outputs/spark/ (overwrite; coalesce(1) for small tables)
+  Task 3.1e → Performance baseline: total and per-aggregation timing, events per second
 
-OUTPUT TABLES REQUIRED
-----------------------
+OUTPUT TABLES
+-------------
   1. project_activity_summary
-       project_id | total_events | escalation_count | task_completions |
-       last_event_timestamp | unique_users
+       project_id | total_events | escalation_count | task_completions | document_uploads |
+       last_event_timestamp | unique_users | unique_event_types
 
   2. user_activity_summary
-       user_id | login_count | actions_taken | projects_touched | last_active
+       user_id | login_count | logout_count | actions_taken | projects_touched |
+       first_active | last_active | active_days
 
-  3. escalation_log
-       event_id | project_id | raised_by | raised_at | severity |
-       resolved | resolved_by | resolved_at | resolution_time_hours
+  3. escalation_log   (partitioned by severity)
+       event_id | project_id | raised_by | raised_at | severity | resolved | resolved_by |
+       resolved_at | resolution_time_hours | resolved_event_id
+       Each resolution closes at most ONE escalation (first-in-first-out per project).
 
-  4. daily_event_volume
-       event_date | event_type | event_count
+  4. daily_event_volume   (partitioned by event_date)
+       event_date | event_type | event_count | cumulative_count
+
+  5. peak_usage_analysis   (top 20 hours)
+       event_date | event_hour | total_events | unique_users | event_types_per_hour
+
+TIME ZONE
+---------
+The Spark session and the driver are pinned to UTC, and the run fails if any event date falls
+outside the expected year (2025). Without this, local-time bucketing created a 2026 partition.
 
 HOW TO RUN
 ----------
-  spark-submit starter_files/spark_starter.py
-
-  Or in a notebook / local Spark session:
-  exec(open('starter_files/spark_starter.py').read())
+  python solutions/submissions/Akanksha/03_big_data/spark_pipeline.py
+  (or spark-submit on the same file). Paths can be overridden with EVENTS_DIR and
+  SPARK_OUTPUT_DIR. A run summary is written to outputs/results/Akanksha/03_big_data/.
 """
 
 from pyspark.sql import SparkSession

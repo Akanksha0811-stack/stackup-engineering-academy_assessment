@@ -1,25 +1,29 @@
 -- =============================================================
 -- StackUp Engineering Academy — Data Engineering Assessment
--- Starter File: data_model_starter.sql
+-- Presight warehouse model and SQL workflow (Author: Akanksha Shreya)
 -- Pillars: Foundations (Task 1.2) | SQL & Viz (Tasks 2.1, 2.3)
 -- =============================================================
 --
 -- SCENARIO
 -- --------
--- Presight runs a project management platform. You are designing
--- the data warehouse layer that will power analytics dashboards
--- for Finance, Operations, and Executive leadership.
+-- Presight runs a project management platform. This file builds the data
+-- warehouse layer that powers analytics dashboards for Finance, Operations,
+-- and Executive leadership.
 --
--- The source data comes from three operational tables:
---   projects      → datasets/projects.csv
---   employees     → datasets/employees.csv
---   transactions  → datasets/transactions.json
+-- The source data comes from four extracts, cleaned by the ETL (outputs/*_clean.csv):
+--   projects                  → datasets/projects.csv
+--   employees                 → datasets/employees.csv
+--   transactions              → datasets/transactions.json
+--   employees_salary_history  → datasets/employees_salary_history.csv
 --
--- HOW TO USE
--- ----------
--- This file is divided into four sections.
--- Work through each section in order.
--- Run against your local database (SQLite, PostgreSQL, or DuckDB all work).
+-- STRUCTURE
+-- ---------
+-- Section 1: star schema DDL (Task 1.2)
+-- Section 2: load the dimensions, the bridge and the fact table, then the
+--            validation queries V1-V7
+-- Section 3: the six business questions (Task 2.1)
+-- Section 4: query optimisation (Task 2.3)
+-- Written for DuckDB (read_csv_auto); the other engines need their own loaders.
 --
 -- HOW TO RUN (verified): the whole file runs top to bottom on an EMPTY database.
 -- Run from the repository root (paths below are relative to it) AFTER the ETL
@@ -192,22 +196,16 @@ CREATE TABLE fact_transactions (
 
 
 -- ===========================================================================
--- SECTION 2 — Load staging data
+-- SECTION 2 — Load the warehouse from the cleaned data
 -- ===========================================================================
 --
--- Before answering the business questions, load your cleaned data
--- (output of etl_starter.py) into the tables above.
---
--- If using SQLite: use .import or INSERT statements
--- If using DuckDB: use read_csv_auto() or read_json_auto()
--- If using PostgreSQL: use COPY or \copy
+-- Loads the tables above from the ETL output (outputs/*_clean.csv, produced by
+-- 01_foundations/etl_pipeline.py) with DuckDB's read_csv_auto(). Order matters:
+-- dim_project, dim_vendor, dim_date, dim_employee (SCD2), bridge, fact_transactions,
+-- then the validation queries.
 
--- Example (DuckDB):
--- INSERT INTO dim_project SELECT * FROM read_csv_auto('outputs/projects_clean.csv');
--- Load dim_project directly from the cleaned CSV — column order must match
--- the CREATE TABLE definition exactly since we're using SELECT * rather
--- than naming columns (acceptable here since projects_clean.csv columns
--- were designed to align with dim_project 1:1).
+-- dim_project is loaded from projects_clean.csv with the columns named explicitly, so a
+-- change to the CSV layout cannot silently shift values into the wrong column.
 INSERT INTO dim_project
 SELECT
     ROW_NUMBER() OVER (ORDER BY project_id) AS project_key,

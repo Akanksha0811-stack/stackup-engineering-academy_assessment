@@ -1,35 +1,37 @@
 """
 =============================================================
 StackUp Engineering Academy — Data Engineering Assessment
-Starter File: etl_starter.py
+Presight ETL pipeline (Author: Akanksha Shreya)
 Pillars: Foundations (Tasks 1.1, 1.3) | SQL & Viz (Task 2.2) | Infrastructure (Task 4.3)
 =============================================================
 
-SCENARIO
---------
-You are a Data Engineer at Presight. The project management team has provided
-three raw data extracts from their operational systems:
-  - datasets/projects.csv        → project records
-  - datasets/employees.csv       → employee/HR records
-  - datasets/transactions.json   → financial transactions per project
-
-Your job is to clean, transform, and load this data into a structured format
-ready for analytics and reporting.
+WHAT IT DOES
+------------
+Reads four raw extracts, gates them on data quality, cleans and enriches them, gates the
+result again, and only then writes the outputs:
+  - datasets/projects.csv                  -> projects_clean.csv
+  - datasets/employees.csv                 -> employees_clean.csv
+  - datasets/transactions.json             -> transactions_clean.csv
+  - datasets/employees_salary_history.csv  -> employees_salary_history_clean.csv
 
 TASKS COVERED BY THIS FILE
 ---------------------------
-  Task 1.1  → Clean and transform projects.csv and employees.csv using Pandas
-  Task 1.3  → Identify and fix data quality issues in employees.csv
-  Task 2.2  → Build a full ETL pipeline ingesting all three sources
-  Task 4.3  → Implement a data quality check framework (min. 3 checks)
+  Task 1.1  → Clean and transform projects (derived columns, status categories, risk level)
+  Task 1.3  → Detect, flag and log the data quality issues in employees.csv
+  Task 2.2  → ETL for the 50,000 transactions (load, enrich, write, pipeline_summary.txt)
+  Task 4.3  → Config-driven data quality gate (rules in 04_infrastructure/dq_config.yaml)
 
 HOW TO RUN
 ----------
-  python starter_files/etl_starter.py
+  python solutions/submissions/Akanksha/01_foundations/etl_pipeline.py
+
+  DATA_DIR and OUTPUT_DIR can be set as environment variables (the Docker image and the
+  Airflow DAG do this); by default the repository's datasets/ and outputs/ folders are used.
+  Exit code 0 = success, 2 = stopped by the data quality gate.
 
 OUTPUT
 ------
-  Cleaned CSVs and a summary report written to: outputs/
+  Cleaned CSVs, pipeline_summary.txt and the dq_report_*.md / dq_report*.json files in OUTPUT_DIR.
 """
 
 from __future__ import annotations
@@ -92,15 +94,11 @@ DataQualityGateError = dq.DataQualityGateError
 
 def load_projects(filepath: str) -> pd.DataFrame:
     """
-    Load projects.csv into a DataFrame.
+    Load projects.csv with parsed dates and add the first derived columns.
 
-    TODO:
-      - Load the CSV
-      - Parse date columns correctly (start_date, end_date)
-      - Add a derived column: budget_variance = actual_cost - budget
-      - Add a derived column: is_over_budget (True/False)
-      - Add a derived column: duration_days (end_date - start_date, where available)
-      - Return the cleaned DataFrame
+    Parses start_date / end_date, then adds budget_variance (actual_cost - budget),
+    is_over_budget and duration_days (end_date - start_date, null when either date is
+    missing). Missing budget / actual_cost are handled in transform_projects().
     """
     logger.info("Loading projects data...")
 
@@ -114,17 +112,17 @@ def load_projects(filepath: str) -> pd.DataFrame:
 
 def transform_projects(df: pd.DataFrame) -> pd.DataFrame:
     """
-    Apply business logic transformations to the projects DataFrame.
+    Apply the business rules to the projects DataFrame (Task 1.1).
 
-    TODO:
-      - Standardise the 'status' column values (strip whitespace, title case)
-      - Replace any missing budget or actual_cost values with 0
-      - Add a 'status_category' column: group statuses into
-        ['Active', 'Closed', 'Pending'] using the mapping below:
-          Active  → In Progress
-          Closed  → Completed
-          Pending → Not Started, On Hold
-      - Return the transformed DataFrame
+    - Standardises 'status' (strip whitespace, title case).
+    - Replaces a missing budget / actual_cost with 0 as the brief asks, and flags every
+      replacement in budget_was_missing / actual_cost_was_missing.
+    - Adds status_category: Active (In Progress), Closed (Completed), Pending (Not Started,
+      On Hold).
+    - Adds budget_utilisation_pct (actual_cost / budget * 100; null when the budget or the
+      cost is unknown, so there is no divide-by-zero and no fake percentage).
+    - Adds risk_level: High if priority is Critical or the project is over budget; Medium if
+      priority is High or utilisation is above 90%; Low otherwise.
     """
     logger.info("Transforming projects data...")
     df = df.copy()
@@ -169,12 +167,10 @@ def transform_projects(df: pd.DataFrame) -> pd.DataFrame:
 
 def load_employees(filepath: str) -> pd.DataFrame:
     """
-    Load employees.csv and identify data quality issues.
+    Load employees.csv as extracted and log a profile (row count, null counts per column).
 
-    TODO:
-      - Load the CSV
-      - Log a summary: total rows, null counts per column
-      - Return the raw DataFrame (do not fix issues here — fix in clean_employees)
+    Nothing is fixed here: the raw frame goes through the raw DQ gate first, and the fixes
+    happen in clean_employees().
     """
     logger.info("Loading employees data...")
 
@@ -187,21 +183,17 @@ def load_employees(filepath: str) -> pd.DataFrame:
 
 def clean_employees(df: pd.DataFrame) -> pd.DataFrame:
     """
-    Fix at least THREE data quality issues found in employees.csv.
+    Detect, flag and fix the data quality issues in employees.csv (Task 1.3).
 
-    Known issues to find and fix (there may be more — find them all):
-      1. Missing values in key columns
-      2. Invalid date values
-      3. Implausible numeric values (salary, years_experience)
-      4. Records that should not be active
+    Every issue is found with a vectorised mask, counted, logged at INFO and documented in a
+    comment before its fix. Nothing is silently rewritten: each fix adds a *_was_* flag
+    column, and values that cannot be corrected reliably are nulled or flagged, not guessed.
 
-    TODO:
-      - Document each issue you find in a comment before fixing it
-      - Apply your fixes
-      - Log a summary of changes made (rows affected per issue)
-      - Return the cleaned DataFrame
-
-    HINT: Look carefully at every column. Some issues are subtle.
+      1. Missing email                         -> placeholder + email_was_missing
+      2. Invalid hire_date (sentinel garbage)  -> null + hire_date_was_invalid
+      3. Impossible years_experience (-1)      -> null + years_experience_was_invalid
+      4. Employee listed as their own manager  -> manager blanked + manager_id_was_invalid
+      5. Salary far outside the range for the level -> flagged in salary_anomaly (not overwritten)
     """
     logger.info("Cleaning employees data...")
     df = df.copy()
@@ -232,7 +224,7 @@ def clean_employees(df: pd.DataFrame) -> pd.DataFrame:
     logger.info(f"Invalid years_experience values converted to null: {invalid_experience.sum()}")
     df.loc[invalid_experience, 'years_experience'] = np.nan
 
-    # Issue 5: An employee listed as their own manager (impossible hierarchy).
+    # Issue 4: An employee listed as their own manager (impossible hierarchy).
     # Fix: blank the manager rather than invent one, and flag it. (manager_id
     # 'EMP0000' is NOT treated as an error: it is the org-root sentinel used by 5
     # senior records and is explicitly exempted in dq_config.yaml.)
@@ -241,7 +233,7 @@ def clean_employees(df: pd.DataFrame) -> pd.DataFrame:
     logger.info(f"Employees who were their own manager, manager blanked: {self_managed.sum()}")
     df.loc[self_managed, 'manager_id'] = np.nan
 
-    # Issue 4: Salary/level mismatch — 3 Junior-level employees have salaries
+    # Issue 5: Salary/level mismatch — 3 Junior-level employees have salaries
     # far outside the normal Junior range (detected via IQR outlier bounds
     # per level, not a fixed threshold, since "normal" salary varies by level).
     # Fix: flag rather than overwrite — the anomaly is suspicious but we have
@@ -254,7 +246,7 @@ def clean_employees(df: pd.DataFrame) -> pd.DataFrame:
         return (group < lower) | (group > upper)
 
     df['salary_anomaly'] = df.groupby('level')['salary'].transform(iqr_outlier_mask)
-    logger.info(f"Salary anomalies flagged (outside IQR bounds for their level): {df['salary_anomaly'].sum()}")# Add more as needed...
+    logger.info(f"Salary anomalies flagged (outside IQR bounds for their level): {df['salary_anomaly'].sum()}")
 
     return df
 
@@ -291,14 +283,10 @@ def clean_salary_history(df: pd.DataFrame) -> pd.DataFrame:
 
 def load_transactions(filepath: str) -> pd.DataFrame:
     """
-    Load transactions.json into a DataFrame.
+    Load transactions.json into a flat DataFrame (Task 2.2).
 
-    TODO:
-      - Load the JSON file
-      - Flatten into a tabular structure
-      - Parse transaction_date as a date type
-      - Handle null values appropriately (document your decisions)
-      - Return the DataFrame
+    Parses transaction_date as a date and flags missing amounts in is_amount_missing. The
+    null-handling decisions are documented in the comments below.
     """
     logger.info("Loading transactions data...")
 
@@ -329,14 +317,12 @@ def enrich_transactions(
     employees: pd.DataFrame
 ) -> pd.DataFrame:
     """
-    Enrich transactions with project and employee context.
+    Enrich transactions with project and approver context (Task 2.2).
 
-    TODO:
-      - Join project_name and department from projects onto transactions via project_id
-      - Join approver full_name from employees onto transactions via approved_by = employee_id
-      - Add a column: is_approved (True if approved_by is not null, else False)
-      - Add a column: amount_aed — same as amount but cast to float, nulls → 0.0
-      - Return the enriched DataFrame
+    Left-joins project_name and department (via project_id) and the approver's name as
+    approver_name (via approved_by = employee_id), adds is_approved, amount_aed (the amount as
+    a float; a missing amount stays null and is flagged, see load_transactions) and
+    transaction_year_month. Asserts that the joins neither duplicate nor drop any row.
     """
     logger.info("Enriching transactions...")
     rows_before = len(transactions)

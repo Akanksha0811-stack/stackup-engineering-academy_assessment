@@ -1,11 +1,11 @@
 {
-  "run": "2026-12-05T18:17:53",
+  "run": "2026-12-05T18:25:03",
   "statements": 47,
   "checks": [
     {
       "check": "data_model.sql runs start to finish on an empty database",
       "passed": true,
-      "detail": "47 statements in 3.3s"
+      "detail": "47 statements in 3.5s"
     },
     {
       "check": "SCD2: no employee has two current rows",
