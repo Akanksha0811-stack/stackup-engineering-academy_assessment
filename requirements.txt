@@ -6,6 +6,7 @@ pandas>=2.0.0
 numpy>=1.24.0
 
 # Big data
+pyspark>=3.4          # Task 3.1 (the README lists PySpark as installed from this file)
 
 # Streaming
 kafka-python>=2.0.2
@@ -17,7 +18,7 @@ apache-airflow>=2.7.0
 pyarrow>=12.0.0       # Parquet read/write
 
 # Database connectivity
-duckdb>=0.9.0         # Recommended local SQL engine for Task 2.1
+duckdb>=1.5,<1.6      # Recommended local SQL engine for Task 2.1; pinned to 1.5.x: DuckDB 2.x changed the JSON profile layout that benchmark_query_optimisation.py reads
 sqlalchemy>=2.0.0
 
 # Data quality (optional — you may also implement checks manually)

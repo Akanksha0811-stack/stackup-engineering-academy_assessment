@@ -30,6 +30,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime
 
@@ -215,29 +216,42 @@ def main():
           "%d rows, %d gap months (comment says %s), %d month-over-month values differ from the independent calculation" % (
               len(q5_rows), gap_months, m5.group(1) if m5 else "n/a", len(mismatch)))
 
-    # ---- Flag 17: each plan pasted in section 4 must match the real plan, as one contiguous block (timings aside)
+    # ---- Flag 17: each plan pasted in section 4 must match the real plan, as one contiguous block.
+    # Only the plan structure is compared: DuckDB timings, the "slowest operator" marker and the leading step
+    # numbers of SQLite's plan (they differ between SQLite versions) are ignored. The plans are generated into a
+    # temporary file, so this check never rewrites the committed query_plans_trimmed.txt.
     bench = os.path.join(HERE, "benchmark_query_optimisation.py")
-    subprocess.run([sys.executable, bench, "--plans-only"], check=True, stdout=subprocess.DEVNULL, cwd=ROOT)
-    strip_time = lambda s: re.sub(r"\s+\d+\.\d+ ms(\s+<-- slowest operator)?$", "", s.strip())  # noqa: E731
-    plans, current = [], None
-    with open(os.path.join(OUT_DIR, "query_plans_trimmed.txt"), encoding="utf-8") as f:
-        for line in f:
-            if line.startswith("==="):
-                current = [line.strip(), []]
-                plans.append(current)
-            elif line.strip() and not line.startswith("total "):
-                current[1].append(strip_time(line.rstrip()))
-    comment_lines = [strip_time(l[2:]) for l in sql.splitlines() if l.startswith("--")]
+    plan_line = lambda s: re.sub(r"^\d+\s+(?=[A-Z])", "", re.sub(r"\s+\d+\.\d+ ms(\s+<-- slowest operator)?$", "", s.strip()))  # noqa: E731
+    plans, notes, current, failure = [], [], None, ""
+    with tempfile.TemporaryDirectory() as tmp:
+        plans_file = os.path.join(tmp, "query_plans_trimmed.txt")
+        run = subprocess.run([sys.executable, bench, "--plans-only", "--out", plans_file],
+                             capture_output=True, text=True, cwd=ROOT)
+        if run.returncode != 0:
+            failure = "plan generation failed: " + ((run.stderr or run.stdout).strip().splitlines() or ["no output"])[-1]
+        else:
+            with open(plans_file, encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("==="):
+                        current = [line.strip(), []]
+                        plans.append(current)
+                    elif line.startswith("#"):
+                        notes.append(line.strip())
+                    elif current and line.strip() and not line.startswith("total "):
+                        current[1].append(plan_line(line.rstrip()))
+    comment_lines = [plan_line(l[2:]) for l in sql.splitlines() if l.startswith("--")]
 
     def pasted(block):
         n = len(block)
         return any(comment_lines[i:i + n] == block for i in range(len(comment_lines) - n + 1))
 
     not_pasted = [title for title, block in plans if not pasted(block)]
-    check("Section 4: each of the 4 real plans (DuckDB and SQLite, before and after) is pasted in data_model.sql unchanged",
-          len(plans) == 4 and not not_pasted,
-          "%d plans, %d lines checked%s" % (len(plans), sum(len(b) for _, b in plans),
-                                            (", not matching: " + not_pasted[0]) if not_pasted else ""))
+    expected_plans = 2 if notes else 4   # the two DuckDB plans are skipped when DuckDB cannot produce the 1.x profile
+    check("Section 4: each real plan (DuckDB and SQLite, before and after) is pasted in data_model.sql, comparing structure only",
+          not failure and len(plans) == expected_plans and not not_pasted,
+          failure or "%d plans, %d lines checked%s%s" % (len(plans), sum(len(b) for _, b in plans),
+                                                         (", not matching: " + not_pasted[0]) if not_pasted else "",
+                                                         (" (%s)" % notes[0].lstrip("# ")) if notes else ""))
 
     os.makedirs(OUT_DIR, exist_ok=True)
     with open(os.path.join(OUT_DIR, "sql_workflow_run.json"), "w", encoding="utf-8") as f:

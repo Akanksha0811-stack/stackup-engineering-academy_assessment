@@ -307,10 +307,13 @@ def check_distribution(df, cfg, ctx):
     parts, bad = [], False
     for col in cfg["distribution"]["columns"]:
         _require(df, col)
-        shares = df[col].value_counts(normalize=True, dropna=True)
-        if shares.empty:
+        counts = df[col].value_counts(dropna=True)
+        if counts.empty:
             continue
-        top_val, top = shares.index[0], float(shares.iloc[0])
+        # Several values can share the top count (e.g. 1.0% each): take the smallest, so the report does not
+        # change between runs or between pandas versions.
+        top_val = sorted(counts[counts == counts.max()].index, key=str)[0]
+        top = float(counts.max()) / float(counts.sum())
         flagged = top > limit
         bad = bad or flagged
         parts.append("%s: '%s' is %.1f%% of rows%s" % (col, top_val, top * 100, " (> %.0f%%)" % (limit * 100) if flagged else ""))

@@ -140,6 +140,13 @@ def test_crashing_check_is_a_blocking_failure_not_a_silent_pass(clean_tables, cf
     assert "validity_numeric" in res["blocking_failures"]
 
 
+def test_distribution_check_names_the_same_value_whatever_the_row_order():
+    df = pd.DataFrame({"manager": ["EMP2", "EMP1", "EMP3", "EMP1", "EMP2", "EMP3"]})   # three values tie at 33.3%
+    cfg = {"distribution": {"columns": ["manager"], "max_share": 0.5}}
+    messages = {dq.check_distribution(rows, cfg, {})["message"] for rows in (df, df.iloc[::-1], df.sample(frac=1, random_state=7))}
+    assert messages == {"manager: 'EMP1' is 33.3% of rows"}
+
+
 def test_failures_log_a_warning(clean_tables, cfg, caplog):
     with caplog.at_level("WARNING", logger="dq_framework"):
         dq.run_data_quality_checks(clean_tables["transactions"], "transactions", tables=clean_tables, config=cfg)

@@ -1,5 +1,5 @@
 # Data Quality Report — transactions (clean stage)
-_Generated 2026-12-05T15:54:09_
+_Generated 2026-12-05T18:48:05_
 
 **Checks run:** 12 | **Passed:** 8 | **Failed:** 4 | **Gate:** PASSED
 

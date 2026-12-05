@@ -93,12 +93,17 @@ def split_statements(sql):
     return [s.strip() for s in sql.split(";") if s.strip()]
 
 
+class DuckDBProfileUnsupported(Exception):
+    """DuckDB 2.x writes its JSON profile in a different layout from the 1.x one parsed below."""
+
+
 def duckdb_trimmed_plan(con, query):
     """EXPLAIN ANALYZE as a compact operator tree: operator, join / filter condition, rows and time.
 
     Built from DuckDB's own JSON profile, with the projection operators left out (they only compress
     and decompress strings), the optional join min/max bounds left out, and the slowest operator marked,
-    so the bottleneck is readable in a comment.
+    so the bottleneck is readable in a comment. Raises DuckDBProfileUnsupported if the profile does not
+    have the 1.x layout (requirements.txt pins duckdb to 1.5.x).
     """
     path = os.path.join(tempfile.gettempdir(), "presight_duckdb_profile.json")
     con.execute("PRAGMA enable_profiling='json'")
@@ -119,6 +124,8 @@ def duckdb_trimmed_plan(con, query):
             walk(child, depth)
 
     walk(profile, 0)
+    if not ops or "latency" not in profile or any("operator_timing" not in node for _, node in ops):
+        raise DuckDBProfileUnsupported("the profile written by duckdb %s has no operator tree in the 1.x layout" % duckdb.__version__)
     slowest = max(ops, key=lambda d_n: d_n[1]["operator_timing"])[1]
 
     def detail(node):
@@ -147,8 +154,13 @@ def duckdb_trimmed_plan(con, query):
     return "\n".join(lines)
 
 
-def write_trimmed_plans(frames, original, rewritten, index_ddl):
-    """query_plans_trimmed.txt: the four plans quoted in section 4 of data_model.sql (no timing benchmark)."""
+def write_trimmed_plans(frames, original, rewritten, index_ddl, out_path=None):
+    """query_plans_trimmed.txt: the four plans quoted in section 4 of data_model.sql (no timing benchmark).
+
+    If the installed DuckDB cannot produce the 1.x-style plan, the two DuckDB plans are skipped with a
+    "# DuckDB plans skipped" note at the top of the file. The committed evidence file (out_path=None) is then
+    left untouched rather than overwritten with a partial one.
+    """
     con = duckdb.connect()
     for name, df in frames.items():
         con.register("_%s" % name, df)
@@ -158,16 +170,26 @@ def write_trimmed_plans(frames, original, rewritten, index_ddl):
         df.to_sql(name, db, index=False)
     db.execute("PRAGMA automatic_index=OFF")
     sqlite_plan = lambda q: "\n".join("%s %s" % (r[0], r[3]) for r in db.execute("EXPLAIN QUERY PLAN " + q))  # noqa: E731
-    parts = ["=== DuckDB EXPLAIN ANALYZE (trimmed) - ORIGINAL, no indexes ===\n" + duckdb_trimmed_plan(con, original),
-             "=== DuckDB EXPLAIN ANALYZE (trimmed) - REWRITTEN, no indexes ===\n" + duckdb_trimmed_plan(con, rewritten),
-             "=== SQLite EXPLAIN QUERY PLAN - ORIGINAL, no indexes ===\n" + sqlite_plan(original)]
+    note, parts = None, []
+    try:
+        parts = ["=== DuckDB EXPLAIN ANALYZE (trimmed) - ORIGINAL, no indexes ===\n" + duckdb_trimmed_plan(con, original),
+                 "=== DuckDB EXPLAIN ANALYZE (trimmed) - REWRITTEN, no indexes ===\n" + duckdb_trimmed_plan(con, rewritten)]
+    except DuckDBProfileUnsupported as e:
+        note = "# DuckDB plans skipped: %s. Install duckdb 1.5.x (see requirements.txt) to regenerate them." % e
+    parts.append("=== SQLite EXPLAIN QUERY PLAN - ORIGINAL, no indexes ===\n" + sqlite_plan(original))
     for stmt in index_ddl:
         db.execute(stmt)
     db.execute("ANALYZE")
     parts.append("=== SQLite EXPLAIN QUERY PLAN - REWRITTEN, with the section 4c indexes ===\n" + sqlite_plan(rewritten))
-    os.makedirs(OUT_DIR, exist_ok=True)
-    with open(os.path.join(OUT_DIR, "query_plans_trimmed.txt"), "w", encoding="utf-8") as f:
-        f.write("\n\n".join(parts) + "\n")
+    if note:
+        print(note)
+    if note and out_path is None:
+        print("query_plans_trimmed.txt was not rewritten (the committed copy has all four plans).")
+        return parts
+    out_path = out_path or os.path.join(OUT_DIR, "query_plans_trimmed.txt")
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write((note + "\n\n" if note else "") + "\n\n".join(parts) + "\n")
     return parts
 
 
@@ -178,6 +200,7 @@ def main():
                     help="fail if COMBINED speedup on the nested-loop engine is below this")
     ap.add_argument("--plans-only", action="store_true",
                     help="only write query_plans_trimmed.txt (no timings, leaves query_benchmark.json untouched)")
+    ap.add_argument("--out", help="with --plans-only: write the trimmed plans to this file instead of the committed evidence file")
     args = ap.parse_args()
 
     text = open(SQL_FILE, encoding="utf-8").read()
@@ -187,7 +210,7 @@ def main():
     frames = {n: pd.read_csv(os.path.join(OUTPUTS, "%s_clean.csv" % n)) for n in ("employees", "projects", "transactions")}
     print("rows:", {k: len(v) for k, v in frames.items()})
     if args.plans_only:
-        print("\n\n".join(write_trimmed_plans(frames, original, rewritten, index_ddl)))
+        print("\n\n".join(write_trimmed_plans(frames, original, rewritten, index_ddl, args.out)))
         return 0
 
     report = {"generated": datetime.now().isoformat(timespec="seconds"), "runs_per_variant": args.runs,

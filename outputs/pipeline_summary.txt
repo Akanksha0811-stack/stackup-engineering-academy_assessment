@@ -1,5 +1,5 @@
-Pipeline run timestamp: 2026-12-05T15:54:11.582427
-Pipeline execution time: 1.63 seconds (target < 30s)
+Pipeline run timestamp: 2026-12-05T18:48:07.863321
+Pipeline execution time: 1.89 seconds (target < 30s)
 
 --- Row counts (raw -> clean) ---
 projects_clean.csv:                  500 -> 500 rows

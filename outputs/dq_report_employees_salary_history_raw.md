@@ -1,5 +1,5 @@
 # Data Quality Report — employees_salary_history (raw stage)
-_Generated 2026-12-05T15:54:09_
+_Generated 2026-12-05T18:48:04_
 
 **Checks run:** 11 | **Passed:** 8 | **Failed:** 3 | **Gate:** PASSED
 
@@ -12,7 +12,7 @@ _Generated 2026-12-05T15:54:09_
 | consistency | ✅ PASS | no | previous_salary_continues_from_earlier_new_salary: 0 violations; new_salary>=0: 0 violations |
 | referential_integrity | ✅ PASS | no | employee_id->employees.employee_id: 0 orphaned |
 | allowed_values | ✅ PASS | no | change_type: all values allowed; new_level: all values allowed; previous_level: all values allowed |
-| distribution | ✅ PASS | no | employee_id: 'EMP0244' is 0.3% of rows |
+| distribution | ✅ PASS | no | employee_id: 'EMP0026' is 0.3% of rows |
 | outlier | ⚠️ FAIL | no | new_salary: 22 values beyond 3.0 std dev |
 | duplicate_keys | ⚠️ FAIL | no | employee_id + effective_date: 2 rows share a key (e.g. EMP0084, EMP0084) |
 | custom_rules | ⚠️ FAIL | no | hire_rows_have_no_previous_salary: 0 violations; non_hire_rows_have_previous_salary: 0 violations; junior_salary_implausibly_high: 2 violations |

@@ -1,5 +1,5 @@
 {
-  "run": "2026-12-05T19:54:24",
+  "run": "2026-12-05T22:47:41",
   "statements": 47,
   "checks": [
     {
@@ -108,7 +108,7 @@
       "detail": "726 rows, 20 gap months (comment says 20), 0 month-over-month values differ from the independent calculation"
     },
     {
-      "check": "Section 4: each of the 4 real plans (DuckDB and SQLite, before and after) is pasted in data_model.sql unchanged",
+      "check": "Section 4: each real plan (DuckDB and SQLite, before and after) is pasted in data_model.sql, comparing structure only",
       "passed": true,
       "detail": "4 plans, 32 lines checked"
     }
