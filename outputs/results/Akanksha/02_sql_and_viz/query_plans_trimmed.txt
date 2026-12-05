@@ -1,25 +1,25 @@
 === DuckDB EXPLAIN ANALYZE (trimmed) - ORIGINAL, no indexes ===
-total 11.37 ms, 923 rows returned, 101500 rows scanned in total
-ORDER_BY e.department ASC, t.amount DESC  rows=923  0.41 ms
-  HASH_JOIN employee_id = project_manager_id  rows=923  0.47 ms
-    SEQ_SCAN employees  rows=147 (scans 1000)  0.09 ms
-    HASH_JOIN project_id = project_id  rows=923  0.90 ms
+total 11.84 ms, 923 rows returned, 101500 rows scanned in total
+ORDER_BY e.department ASC, t.amount DESC  rows=923  0.39 ms
+  HASH_JOIN employee_id = project_manager_id  rows=923  0.73 ms
+    SEQ_SCAN employees  rows=147 (scans 1000)  0.27 ms
+    HASH_JOIN project_id = project_id  rows=923  0.95 ms
       SEQ_SCAN projects WHERE (status NOT IN ('Completed', 'On Hold'))  rows=239 (scans 500)  0.07 ms
-      NESTED_LOOP_JOIN amount > SUBQUERY  rows=2127  0.16 ms
-        SEQ_SCAN transactions WHERE payment_status='Pending' + DYNAMIC FILTER amount>64552.29954071917  rows=2127 (scans 50000)  2.06 ms   <-- slowest operator
+      NESTED_LOOP_JOIN amount > SUBQUERY  rows=2127  0.17 ms
+        SEQ_SCAN transactions WHERE payment_status='Pending' + DYNAMIC FILTER amount>64552.29954071917  rows=2127 (scans 50000)  2.20 ms   <-- slowest operator
         UNGROUPED_AGGREGATE "first"(#0), count_star()  rows=1  0.01 ms
           UNGROUPED_AGGREGATE avg(#0)  rows=1  0.05 ms
             SEQ_SCAN transactions WHERE payment_status='Pending'  rows=8927 (scans 50000)  0.63 ms
 
 === DuckDB EXPLAIN ANALYZE (trimmed) - REWRITTEN, no indexes ===
-total 10.60 ms, 923 rows returned, 101500 rows scanned in total
-ORDER_BY e.department ASC, t.amount DESC  rows=923  0.36 ms
-  HASH_JOIN employee_id = project_manager_id  rows=923  0.53 ms
-    SEQ_SCAN employees  rows=147 (scans 1000)  0.63 ms
-    HASH_JOIN project_id = project_id  rows=923  0.80 ms
-      SEQ_SCAN projects WHERE (status NOT IN ('Completed', 'On Hold'))  rows=239 (scans 500)  0.07 ms
-      NESTED_LOOP_JOIN amount > avg_pending_amount  rows=2127  0.12 ms
-        SEQ_SCAN transactions WHERE payment_status='Pending' + DYNAMIC FILTER amount>64552.29954071917  rows=2127 (scans 50000)  2.05 ms   <-- slowest operator
+total 11.89 ms, 923 rows returned, 101500 rows scanned in total
+ORDER_BY e.department ASC, t.amount DESC  rows=923  0.40 ms
+  HASH_JOIN employee_id = project_manager_id  rows=923  0.59 ms
+    SEQ_SCAN employees  rows=147 (scans 1000)  0.08 ms
+    HASH_JOIN project_id = project_id  rows=923  0.84 ms
+      SEQ_SCAN projects WHERE (status NOT IN ('Completed', 'On Hold'))  rows=239 (scans 500)  0.06 ms
+      NESTED_LOOP_JOIN amount > avg_pending_amount  rows=2127  0.14 ms
+        SEQ_SCAN transactions WHERE payment_status='Pending' + DYNAMIC FILTER amount>64552.29954071917  rows=2127 (scans 50000)  2.22 ms   <-- slowest operator
         UNGROUPED_AGGREGATE avg(#0)  rows=1  0.04 ms
           SEQ_SCAN transactions WHERE payment_status='Pending'  rows=8927 (scans 50000)  0.61 ms
 

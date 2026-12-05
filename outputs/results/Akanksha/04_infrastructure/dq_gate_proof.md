@@ -1,6 +1,6 @@
 # DQ gate proof
 
-_Generated 2026-11-29 00:19 by `04_infrastructure/dq_gate_demo.py`. Each row corrupts a copy of the source data and runs the real pipeline against it. **Expected: the pipeline stops (exit 2) at the stated stage and writes no clean data.**_
+_Generated 2026-12-05 19:51 by `04_infrastructure/dq_gate_demo.py`. Each row corrupts a copy of the source data and runs the real pipeline against it. **Expected: the pipeline stops (exit 2) at the stated stage and writes no clean data.**_
 
 | Scenario | What was corrupted | Runner | Exit | Stopped at | Blocked by | Clean data written | Result |
 |---|---|---|---|---|---|---|---|

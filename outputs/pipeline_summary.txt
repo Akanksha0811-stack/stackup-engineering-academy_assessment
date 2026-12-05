@@ -1,4 +1,5 @@
-Pipeline run timestamp: 2026-11-28T20:22:37.404304
+Pipeline run timestamp: 2026-12-05T15:54:11.582427
+Pipeline execution time: 1.63 seconds (target < 30s)
 
 --- Row counts (raw -> clean) ---
 projects_clean.csv:                  500 -> 500 rows
@@ -15,3 +16,13 @@ employees_salary_history_clean.csv:  1826 -> 1826 rows
 - employees.salary anomalies (3 outliers vs their level) flagged via salary_anomaly, NOT overwritten
 - transactions.amount nulls (740) kept NULL and flagged in is_amount_missing (NOT zero-filled, so averages are not biased)
 - transactions.approved_by nulls (2444) left as null; is_approved boolean derived instead
+
+--- Data quality gate ---
+[raw  ] projects                  checks=9 passed=8 failed=1 gate=PASS
+[raw  ] employees                 checks=10 passed=5 failed=5 gate=PASS
+[raw  ] transactions              checks=12 passed=8 failed=4 gate=PASS
+[raw  ] employees_salary_history  checks=11 passed=8 failed=3 gate=PASS
+[clean] projects                  checks=9 passed=8 failed=1 gate=PASS
+[clean] employees                 checks=10 passed=9 failed=1 gate=PASS
+[clean] transactions              checks=12 passed=8 failed=4 gate=PASS
+[clean] employees_salary_history  checks=11 passed=8 failed=3 gate=PASS

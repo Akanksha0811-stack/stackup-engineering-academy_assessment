@@ -323,6 +323,7 @@ def test_implausible_hire_dates_are_nulled_and_flagged(raw_tables, caplog):
     out, lines = _clean_employees_logged(raw_tables, caplog, employees=emp)
     assert out.loc[list(ok), "hire_date"].isna().all() and out.loc[list(ok), "hire_date_was_invalid"].all()
     assert ": 2 ->" in next(l for l in lines if "[3/6]" in l)
+    assert ": 8 ->" in next(l for l in lines if "[2/6]" in l)       # the far-future date is implausible, never "invalid format"
 
 
 # ---------------------------------------------------------------- end to end: the pipeline really stops

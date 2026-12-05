@@ -1,4 +1,4 @@
-Task 1.2 - SCD2 / bridge validation (data_model.sql run on an empty DuckDB, 2026-12-05T19:25:27)
+Task 1.2 - SCD2 / bridge validation (data_model.sql run on an empty DuckDB, 2026-12-05T19:54:24)
 
 Assertions
   [PASS] SCD2: no employee has two current rows 

@@ -247,13 +247,20 @@ def clean_employees(df: pd.DataFrame, projects: pd.DataFrame = None, transaction
     # ("-999" or "99999-01-01") instead of a real date.
     # Fix: convert to proper datetime, coercing invalid values to NaT (null)
     # rather than guessing a fake date; the original problem is flagged.
+    # A well-formed ISO date (YYYY-MM-DD) whose year is absurd is NOT an invalid format but an implausible
+    # date (issue 3). It is recognised by pattern and year, not by whether pandas can hold it, so the
+    # classification does not depend on the pandas version (pandas 2 cannot represent years after 2262).
+    hire_text = df['hire_date'].astype('string').str.strip()
+    well_formed = hire_text.str.fullmatch(r'\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])').fillna(False).astype(bool)
+    hire_year = pd.to_numeric(hire_text.str[:4], errors='coerce')
     parsed_hire = pd.to_datetime(df['hire_date'], errors='coerce')
-    invalid_hire = df['hire_date'].notna() & parsed_hire.isna()
-    report['invalid_dates'] = int(invalid_hire.sum())
 
-    # Issue 3: Implausible hire_date — a date that parses but cannot be right: before the company's records
+    # Issue 3: Implausible hire_date — a date that cannot be right: before the company's records
     # start (HIRE_DATE_EARLIEST) or in the future. Same fix as an invalid date: null and flag, never guess.
-    implausible_hire = parsed_hire.notna() & ((parsed_hire < HIRE_DATE_EARLIEST) | (parsed_hire > pd.Timestamp.today()))
+    today = pd.Timestamp.today()
+    implausible_hire = well_formed & ((hire_year < HIRE_DATE_EARLIEST.year) | (hire_year > today.year) | (parsed_hire > today))
+    invalid_hire = df['hire_date'].notna() & parsed_hire.isna() & ~implausible_hire
+    report['invalid_dates'] = int(invalid_hire.sum())
     report['implausible_dates'] = int(implausible_hire.sum())
     df['hire_date_was_invalid'] = invalid_hire | implausible_hire
     df['hire_date'] = parsed_hire.mask(implausible_hire)

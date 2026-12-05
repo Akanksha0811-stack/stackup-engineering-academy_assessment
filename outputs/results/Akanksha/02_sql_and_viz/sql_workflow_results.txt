@@ -1,4 +1,4 @@
-Statement-by-statement results of data_model.sql (2026-12-05T19:25:27)
+Statement-by-statement results of data_model.sql (2026-12-05T19:54:24)
 
 #24 SELECT employee_id, COUNT(*) AS current_count FROM dim_employee WHERE is_current = TRUE GROUP BY employee_id H
    rows=0 cols=['employee_id', 'current_count']

@@ -1,5 +1,5 @@
 {
-  "run_timestamp": "2026-11-28T20:22:27.225898",
+  "run_timestamp": "2026-12-05T15:54:09.375650",
   "stage": "raw",
   "datasets": {
     "projects": {
@@ -173,9 +173,9 @@
     "transactions": {
       "dataset_name": "transactions",
       "stage": "raw",
-      "checks_run": 11,
+      "checks_run": 12,
       "checks_passed": 8,
-      "checks_failed": 3,
+      "checks_failed": 4,
       "blocking_failures": [],
       "gate_passed": true,
       "results": {
@@ -245,8 +245,8 @@
         },
         "freshness": {
           "status": "FAIL",
-          "details": "max transaction_date=2026-08-04, age=116d (limit 30d)",
-          "message": "max transaction_date=2026-08-04, age=116d (limit 30d)",
+          "details": "max transaction_date=2026-08-04, age=123d (limit 30d)",
+          "message": "max transaction_date=2026-08-04, age=123d (limit 30d)",
           "blocking": false
         },
         "outlier": {
@@ -259,6 +259,12 @@
           "status": "FAIL",
           "details": "paid_transactions_must_have_approver: 1827 violations",
           "message": "paid_transactions_must_have_approver: 1827 violations",
+          "blocking": false
+        },
+        "temporal_reference": {
+          "status": "FAIL",
+          "details": "approval_not_before_approver_exists: 25 rows dated before the approved_by's first known date (e.g. TXN000743, TXN004882, TXN007274); 614 rows unverifiable (no reference date)",
+          "message": "approval_not_before_approver_exists: 25 rows dated before the approved_by's first known date (e.g. TXN000743, TXN004882, TXN007274); 614 rows unverifiable (no reference date)",
           "blocking": false
         }
       }
