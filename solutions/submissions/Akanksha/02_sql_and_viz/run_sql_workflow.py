@@ -25,8 +25,10 @@ validation evidence for Task 1.2 in outputs/results/Akanksha/01_foundations/)
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -66,7 +68,7 @@ def block(text, name):
 
 def main():
     os.chdir(ROOT)  # the SQL uses repo-relative paths
-    for f in ("projects_clean.csv", "employees_clean.csv", "transactions_clean.csv"):
+    for f in ("projects_clean.csv", "employees_clean.csv", "transactions_clean.csv", "employees_salary_history_clean.csv"):
         if not os.path.exists(os.path.join("outputs", f)):
             print("missing outputs/%s - run the ETL first (01_foundations/etl_pipeline.py)" % f)
             return 2
@@ -102,7 +104,7 @@ def main():
     check("SCD2: no gaps between consecutive versions", q("""SELECT COUNT(*) FROM (SELECT valid_to, LEAD(valid_from) OVER
         (PARTITION BY employee_id ORDER BY valid_from) nf FROM dim_employee) WHERE nf IS NOT NULL AND nf <> valid_to + INTERVAL 1 DAY""")[0][0] == 0)
 
-    hist = pd.read_csv(os.path.join("datasets", "employees_salary_history.csv"))
+    hist = pd.read_csv(os.path.join("outputs", "employees_salary_history_clean.csv"))   # the gated file the SQL loads
     emp = pd.read_csv(os.path.join("outputs", "employees_clean.csv"))
     expected = hist.drop_duplicates(["employee_id", "effective_date"]).shape[0] + (~emp.employee_id.isin(hist.employee_id)).sum()
     got = q("SELECT COUNT(*) FROM dim_employee")[0][0]
@@ -172,6 +174,70 @@ def main():
           got_v7 == expected_v7 and bool(m7) and int(m7.group(1)) == got_v7,
           "SQL finds %d; independent pandas count (date before approver's first known date) = %d; comment says %s" % (
               got_v7, expected_v7, m7.group(1) if m7 else "n/a"))
+
+    # ---- Flag 12: the SCD2 build reads the gated, cleaned salary history, not the raw extract
+    check("dim_employee is built from outputs/employees_salary_history_clean.csv (not the raw file)",
+          "read_csv_auto('outputs/employees_salary_history_clean.csv')" in sql
+          and "read_csv_auto('datasets/employees_salary_history.csv')" not in sql)
+
+    # ---- Flags 14-16: the numbers quoted in the Q2 / Q3 / Q5 comments must match the data
+    by_manager = q("SELECT MAX(c) FROM (SELECT COUNT(*) c FROM dim_project WHERE status = 'In Progress' GROUP BY project_manager_id)")[0][0]
+    m2 = re.search(r"per individual manager is (\d+), so none exceed", sql)
+    q2_rows = next(r for r in results if r["sql"].startswith("SELECT e.full_name, e.email, COUNT(*)"))["rows"]
+    check("Q2: 0 rows, and the max active projects per manager stated in its comment is right",
+          q2_rows == 0 and bool(m2) and int(m2.group(1)) == by_manager, "max per manager = %s, comment says %s" % (by_manager, m2.group(1) if m2 else "n/a"))
+
+    top_vendor = q("SELECT vendor_name, ROUND(SUM(amount) / SUM(SUM(amount)) OVER () * 100, 2) FROM fact_transactions f "
+                   "JOIN dim_vendor v USING (vendor_key) GROUP BY vendor_name ORDER BY 2 DESC LIMIT 1")[0]
+    m3 = re.search(r"largest, (.+?), has (\d+\.\d+)% of total spend", sql)
+    q3_rows = next(r for r in results if r["sql"].startswith("WITH vendor_totals"))["rows"]
+    check("Q3: 0 rows, and the top vendor named in its comment is right",
+          q3_rows == 0 and bool(m3) and m3.group(1) == top_vendor[0] and float(m3.group(2)) == float(top_vendor[1]),
+          "top vendor %s %.2f%%, comment says %s" % (top_vendor[0], top_vendor[1], "%s %s%%" % m3.groups() if m3 else "n/a"))
+
+    monthly = con.execute("SELECT d.year * 12 + d.month AS mi, strftime(make_date(d.year, d.month, 1), '%Y-%m') AS ym, f.category, "
+                          "SUM(f.amount) AS spend FROM fact_transactions f JOIN dim_date d ON d.date_key = f.date_key "
+                          "GROUP BY 1, 2, 3").fetchdf().sort_values(["category", "mi"])
+    span = monthly.groupby("category").mi.agg(["min", "max", "count"])
+    gap_months = int((span["max"] - span["min"] + 1 - span["count"]).sum())
+    m5 = re.search(r"(\d+) such gap months exist", sql)
+    monthly["prev_mi"] = monthly.groupby("category").mi.shift()
+    monthly["prev_spend"] = monthly.groupby("category").spend.shift()
+    adjacent = (monthly.prev_mi == monthly.mi - 1) & (monthly.prev_spend != 0)
+    monthly["expected"] = ((monthly.spend - monthly.prev_spend) / monthly.prev_spend * 100).where(adjacent).round(2)
+    q5 = next(r for r in results if r["sql"].startswith("WITH monthly AS"))
+    q5_rows = {(r[1], r[0]): r[4] for r in con.execute(statements[q5["n"] - 1]).fetchall()}
+    mismatch = [(k, got, exp) for k, got, exp in ((k, q5_rows.get((r.category, r.ym)), r.expected)
+                for r in monthly.itertuples() for k in [(r.category, r.ym)])
+                if not ((got is None and (exp is None or math.isnan(exp))) or (got is not None and not math.isnan(exp) and abs(got - exp) < 0.01))]
+    check("Q5: month-over-month is NULL unless the previous row is the previous calendar month; gap count in its comment is right",
+          not mismatch and len(q5_rows) == len(monthly) and bool(m5) and int(m5.group(1)) == gap_months,
+          "%d rows, %d gap months (comment says %s), %d month-over-month values differ from the independent calculation" % (
+              len(q5_rows), gap_months, m5.group(1) if m5 else "n/a", len(mismatch)))
+
+    # ---- Flag 17: each plan pasted in section 4 must match the real plan, as one contiguous block (timings aside)
+    bench = os.path.join(HERE, "benchmark_query_optimisation.py")
+    subprocess.run([sys.executable, bench, "--plans-only"], check=True, stdout=subprocess.DEVNULL, cwd=ROOT)
+    strip_time = lambda s: re.sub(r"\s+\d+\.\d+ ms(\s+<-- slowest operator)?$", "", s.strip())  # noqa: E731
+    plans, current = [], None
+    with open(os.path.join(OUT_DIR, "query_plans_trimmed.txt"), encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("==="):
+                current = [line.strip(), []]
+                plans.append(current)
+            elif line.strip() and not line.startswith("total "):
+                current[1].append(strip_time(line.rstrip()))
+    comment_lines = [strip_time(l[2:]) for l in sql.splitlines() if l.startswith("--")]
+
+    def pasted(block):
+        n = len(block)
+        return any(comment_lines[i:i + n] == block for i in range(len(comment_lines) - n + 1))
+
+    not_pasted = [title for title, block in plans if not pasted(block)]
+    check("Section 4: each of the 4 real plans (DuckDB and SQLite, before and after) is pasted in data_model.sql unchanged",
+          len(plans) == 4 and not not_pasted,
+          "%d plans, %d lines checked%s" % (len(plans), sum(len(b) for _, b in plans),
+                                            (", not matching: " + not_pasted[0]) if not_pasted else ""))
 
     os.makedirs(OUT_DIR, exist_ok=True)
     with open(os.path.join(OUT_DIR, "sql_workflow_run.json"), "w", encoding="utf-8") as f:

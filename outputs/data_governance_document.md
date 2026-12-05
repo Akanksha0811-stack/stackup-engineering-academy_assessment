@@ -151,6 +151,7 @@ flowchart LR
         C1[projects_clean.csv]
         C2[employees_clean.csv]
         C3[transactions_clean.csv]
+        C4[employees_salary_history_clean.csv]
     end
     subgraph Warehouse["Star Schema Warehouse (DuckDB)"]
         W1[(dim_project)]
@@ -182,14 +183,15 @@ flowchart LR
     G2 -->|pass| C1
     G2 -->|pass| C2
     G2 -->|pass| C3
+    G2 -->|pass| C4
     G1 -. fail: run stops, reports only .-> X[No outputs written]
     G2 -. fail: run stops .-> X
     C1 --> W1
-    R4 -.history merged via SCD2.-> W2
+    C4 --> W2
     C2 --> W2
     C3 --> W3
     C3 --> W5
-    C1 --> W4
+    C3 --> W4
     C1 --> W6
     R5 --> W6
     W1 --> B1

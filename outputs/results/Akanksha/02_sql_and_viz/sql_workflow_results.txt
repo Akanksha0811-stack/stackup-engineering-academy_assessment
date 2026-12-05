@@ -1,4 +1,4 @@
-Statement-by-statement results of data_model.sql (2026-12-05T18:25:03)
+Statement-by-statement results of data_model.sql (2026-12-05T19:25:27)
 
 #24 SELECT employee_id, COUNT(*) AS current_count FROM dim_employee WHERE is_current = TRUE GROUP BY employee_id H
    rows=0 cols=['employee_id', 'current_count']
@@ -49,7 +49,7 @@ Statement-by-statement results of data_model.sql (2026-12-05T18:25:03)
    ('PRJ0272', 'Fleet Management System Phase 2 #272', 'Data Science', 'Completed', '25', '3600482.00')
    ('PRJ0029', 'Citizen Services Portal Phase 3', 'Sustainability', 'Completed', '28', '3530929.00')
 
-#35 WITH monthly AS ( SELECT d.year || '-' || LPAD(CAST(d.month AS VARCHAR), 2, '0') AS year_month, f.category, SU
+#35 WITH monthly AS ( SELECT d.year || '-' || LPAD(CAST(d.month AS VARCHAR), 2, '0') AS year_month, d.year * 12 + 
    rows=726 cols=['year_month', 'category', 'monthly_spend', 'running_total', 'month_over_month_pct_change']
    ('2022-01', 'Cloud Services', '793066.00', '793066.00', 'None')
    ('2022-02', 'Cloud Services', '292487.00', '1085553.00', '-63.12')

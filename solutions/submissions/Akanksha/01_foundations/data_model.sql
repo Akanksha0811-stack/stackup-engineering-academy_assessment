@@ -252,7 +252,7 @@ FROM generate_series(
     INTERVAL 1 DAY
 ) AS t(d);
 -- Populate dim_employee using SCD Type 2 logic.
--- employees_salary_history.csv is a change-event log (one row per change,
+-- employees_salary_history_clean.csv (the gated output of employees_salary_history.csv) is a change-event log (one row per change,
 -- with previous_*/new_* pairs and an effective_date). We convert this into
 -- one row per employee-version using LEAD() to find each version's end date:
 -- the next change's effective_date (minus a day) becomes this version's
@@ -273,7 +273,8 @@ WITH emp_raw AS (
     SELECT * FROM read_csv_auto('outputs/employees_clean.csv')
 ),
 history_raw AS (
-    SELECT * FROM read_csv_auto('datasets/employees_salary_history.csv')
+    -- the gated, cleaned change log (outputs/employees_salary_history_clean.csv), not the raw extract
+    SELECT * FROM read_csv_auto('outputs/employees_salary_history_clean.csv')
 ),
 -- EDGE CASE (found by the panel): two changes on the SAME effective_date, e.g.
 -- EMP0084 on 2025-03-02 has an 'Annual Raise' (15217 -> 16314) and then a
@@ -632,12 +633,13 @@ ORDER BY spend_percentage DESC;
 -- to is_current = TRUE (per task instruction — current employee context
 -- only, not full SCD2 history) and status = 'In Progress'. Aggregate per
 -- manager, filtering to >3 active projects via HAVING.
+-- Grouped by employee_id (full_name and email are carried along for the output), not by name
+-- and email: 10 employees share the placeholder email 'unknown@presight.ai', and two different
+-- people with the same name and the same email would otherwise be merged into one manager.
 -- NOTE: This query returns 0 rows against the current dataset — verified
 -- this is a correct result, not a bug: the max concurrent 'In Progress'
--- projects per individual manager (grouped by employee_id) is 3, so none
--- exceed the >3 threshold. (Grouping by full_name alone is misleading here,
--- since the data contains employees who coincidentally share the same name
--- but are distinct people with different employee_ids/emails.)
+-- projects per individual manager is 3, so none exceed the >3 threshold.
+-- (run_sql_workflow.py asserts that this number is still right.)
 SELECT
     e.full_name,
     e.email,
@@ -649,7 +651,7 @@ JOIN dim_employee e
     ON e.employee_id = p.project_manager_id
     AND e.is_current = TRUE
 WHERE p.status = 'In Progress'
-GROUP BY e.full_name, e.email
+GROUP BY e.employee_id, e.full_name, e.email
 HAVING COUNT(*) > 3
 ORDER BY active_project_count DESC;
 
@@ -660,6 +662,10 @@ ORDER BY active_project_count DESC;
 -- Approach: a CTE computes each vendor's total spend and transaction count.
 -- Percentage is computed in a second layer (subquery), since window
 -- functions cannot be referenced directly inside a WHERE clause.
+-- NOTE: This query returns 0 rows against the current dataset - a correct result, not a bug:
+-- spend is spread across many vendors and the largest, Integra Tech, has 4.36% of total spend,
+-- below the 5% threshold. (Amounts that are NULL, i.e. missing, are skipped by SUM; they are
+-- not counted as 0.) run_sql_workflow.py asserts that this number is still right.
 WITH vendor_totals AS (
     SELECT
         v.vendor_name,
@@ -717,29 +723,45 @@ ORDER BY open_transaction_value DESC;
 -- Approach: aggregate spend per year_month + category from dim_date joined
 -- to fact_transactions, then use SUM() OVER (PARTITION BY category ORDER BY
 -- year_month) for the running total, and LAG() for month-over-month % change.
+-- Months in which a category has no transaction at all have no row (nothing is invented).
+-- 20 such gap months exist inside the categories' date ranges, so LAG() would sometimes
+-- compare a month with one several months earlier. The change is therefore computed
+-- only when the previous row is exactly the previous calendar month (month_index - 1);
+-- otherwise month_over_month_pct_change is NULL. The running total is unaffected.
 WITH monthly AS (
     SELECT
         d.year || '-' || LPAD(CAST(d.month AS VARCHAR), 2, '0') AS year_month,
+        d.year * 12 + d.month AS month_index,
         f.category,
         SUM(f.amount) AS monthly_spend
     FROM fact_transactions f
     JOIN dim_date d ON d.date_key = f.date_key
     GROUP BY d.year, d.month, f.category
+),
+with_previous AS (
+    SELECT
+        year_month, category, monthly_spend,
+        SUM(monthly_spend) OVER (
+            PARTITION BY category ORDER BY year_month
+            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+        ) AS running_total,
+        LAG(monthly_spend) OVER (PARTITION BY category ORDER BY year_month) AS previous_spend,
+        LAG(month_index) OVER (PARTITION BY category ORDER BY year_month) AS previous_month_index,
+        month_index
+    FROM monthly
 )
 SELECT
     year_month,
     category,
     monthly_spend,
-    SUM(monthly_spend) OVER (
-        PARTITION BY category ORDER BY year_month
-        ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-    ) AS running_total,
+    running_total,
     ROUND(
-        (monthly_spend - LAG(monthly_spend) OVER (PARTITION BY category ORDER BY year_month))
-        / NULLIF(LAG(monthly_spend) OVER (PARTITION BY category ORDER BY year_month), 0) * 100,
+        CASE WHEN previous_month_index = month_index - 1
+             THEN (monthly_spend - previous_spend) / NULLIF(previous_spend, 0) * 100
+        END,
         2
     ) AS month_over_month_pct_change
-FROM monthly
+FROM with_previous
 ORDER BY category, year_month;
 
 -- ---------------------------------------------------------------------------
@@ -832,28 +854,60 @@ ORDER BY e.department, t.amount DESC;
 -- 4a) EXPLAIN output and bottleneck analysis
 -- ---------------------------------------------------------------------------
 -- All numbers below come from benchmark_query_optimisation.py (median of N runs,
--- identical 923-row result set verified for every variant). Full plans:
--- outputs/results/Akanksha/02_sql_and_viz/query_plans.txt and query_benchmark.json
+-- identical 923-row result set verified for every variant). The plans pasted here are generated by
+--     python solutions/submissions/Akanksha/02_sql_and_viz/benchmark_query_optimisation.py --plans-only
+-- (full output: outputs/results/Akanksha/02_sql_and_viz/query_plans_trimmed.txt; the untrimmed
+-- EXPLAIN ANALYZE is in query_plans.txt) and run_sql_workflow.py fails if a plan below stops
+-- matching the real one. Plan times come from ONE profiled run, so they include profiler overhead
+-- and vary from run to run; the row counts do not.
 -- Data: 50,000 transactions, 500 projects, 1,000 employees.
 --
--- ORIGINAL QUERY, DuckDB (EXPLAIN ANALYZE, no indexes): ~13.8 ms.
---   DuckDB's plan shows hash joins and the AVG(amount) scalar subquery evaluated
---   ONCE and pushed into the transactions scan as a dynamic filter (amount > <avg>).
---   There is no bottleneck to remove: the engine already does what a hand-written
---   rewrite would. This is why the rewrite shows ~1.0x on DuckDB (0.97x measured).
+-- ORIGINAL QUERY, DuckDB EXPLAIN ANALYZE (no indexes), trimmed operator tree (the string
+-- compress/decompress projections and the min/max join bounds are left out). Median over 15
+-- unprofiled runs: 13.84 ms.
 --
--- ORIGINAL QUERY, SQLite nested-loop row store (no indexes, automatic indexes off):
---   ~164.6 ms. EXPLAIN QUERY PLAN: SCAN t, SCAN p, SCAN e - three full table scans
---   joined by nested loops, i.e. for every Pending transaction row that survives the
---   filter, `projects` is scanned, and for every project, `employees` is scanned.
---   Answers to the assessment questions:
---     * Which join is the bottleneck?  transactions -> projects (50,000 outer rows
---       against a 500-row inner scan) and projects -> employees (inner full scan).
---     * Highest-cost operations?       the full scans feeding the nested loops.
---     * Full scans where indexes help? yes: all three tables.
---     * Is the "correlated" subquery re-executed per row?  No. It is UNCORRELATED
---       (it does not reference the outer query), so every engine evaluates it once
---       (SQLite shows it as a single SCALAR SUBQUERY). The real cost is the joins.
+--   total 11.27 ms, 923 rows returned, 101500 rows scanned in total
+--   ORDER_BY e.department ASC, t.amount DESC  rows=923  0.37 ms
+--     HASH_JOIN employee_id = project_manager_id  rows=923  0.65 ms
+--       SEQ_SCAN employees  rows=147 (scans 1000)  0.08 ms
+--       HASH_JOIN project_id = project_id  rows=923  0.99 ms
+--         SEQ_SCAN projects WHERE (status NOT IN ('Completed', 'On Hold'))  rows=239 (scans 500)  0.08 ms
+--         NESTED_LOOP_JOIN amount > SUBQUERY  rows=2127  0.24 ms
+--           SEQ_SCAN transactions WHERE payment_status='Pending' + DYNAMIC FILTER amount>64552.29954071917  rows=2127 (scans 50000)  2.61 ms   <-- slowest operator
+--           UNGROUPED_AGGREGATE "first"(#0), count_star()  rows=1  0.01 ms
+--             UNGROUPED_AGGREGATE avg(#0)  rows=1  0.05 ms
+--               SEQ_SCAN transactions WHERE payment_status='Pending'  rows=8927 (scans 50000)  0.61 ms
+--
+-- ORIGINAL QUERY, SQLite EXPLAIN QUERY PLAN (nested-loop row store, no indexes, automatic indexes
+-- off); ~164.6 ms:
+--
+--   5 SCAN t
+--   13 SCALAR SUBQUERY 1
+--   18 SCAN transactions
+--   31 SCAN p
+--   43 SCAN e
+--   67 USE TEMP B-TREE FOR ORDER BY
+--
+-- Answers to the assessment questions:
+--   * Which join is the bottleneck?
+--       DuckDB: none - the two HASH_JOINs take 0.65 and 0.99 ms on 923 rows and the NESTED_LOOP_JOIN
+--       compares against ONE row (0.24 ms).
+--       SQLite: transactions -> projects (every surviving transaction row scans `projects`) and
+--       projects -> employees (every project row scans `employees`): three nested full scans.
+--   * Which operations have the highest cost?
+--       DuckDB: the SEQ_SCAN of transactions (2.61 ms, marked above): it reads all 50,000 rows, and
+--       DuckDB's dynamic filter (amount > the average, computed once) keeps 2,127 of the 8,927 Pending
+--       rows. transactions is scanned twice (once for the average, once for the query), 0.61 ms for
+--       the second scan.
+--       SQLite: the three full scans (SCAN t, SCAN p, SCAN e) feeding the nested loops.
+--   * Are there full table scans where indexes should help?
+--       SQLite: yes, all three tables (see the plan above and the index plan in 4d). DuckDB: the scans
+--       are already vectorised sequential scans of a columnar store and its plan does not change with
+--       the 4c indexes, so there is no "Index Scan" to show on DuckDB.
+--   * Is the "correlated" subquery re-executed per row?
+--       No. It is UNCORRELATED (it does not reference the outer query), so every engine evaluates it
+--       once: DuckDB as the 1-row UNGROUPED_AGGREGATE above, SQLite as the single SCALAR SUBQUERY 1.
+--       The real cost is the joins and scans, not the subquery.
 --
 -- What is structurally fragile in the original, independent of the engine:
 --   1. Implicit comma-joins rely on the optimiser to infer join order and type, and
@@ -915,18 +969,43 @@ ORDER BY e.department, t.amount DESC;
 --
 -- 4d) BENCHMARK OF THE OPTIMISED QUERY (measured by benchmark_query_optimisation.py)
 --   Speedup factor: 18.3x faster on the nested-loop engine (164.63 ms -> 8.98 ms),
---   identical 923-row result. Confirmation that the indexes are used - the rewritten
---   query's SQLite plan changes from three full scans to index lookups:
---       SEARCH transactions USING COVERING INDEX idx_transactions_payment_status_amount (payment_status=?)
---       SEARCH transactions USING INDEX idx_transactions_payment_status_amount (payment_status=? AND amount>?)
---       SEARCH p USING INDEX idx_projects_project_id (project_id=?)
---       SEARCH e USING INDEX idx_employees_employee_id (employee_id=?)
+--   identical 923-row result.
+--
+--   REWRITTEN QUERY, DuckDB EXPLAIN ANALYZE, trimmed (median over 15 unprofiled runs: 14.34 ms):
+--
+--     total 9.75 ms, 923 rows returned, 101500 rows scanned in total
+--     ORDER_BY e.department ASC, t.amount DESC  rows=923  0.30 ms
+--       HASH_JOIN employee_id = project_manager_id  rows=923  0.59 ms
+--         SEQ_SCAN employees  rows=147 (scans 1000)  0.08 ms
+--         HASH_JOIN project_id = project_id  rows=923  0.83 ms
+--           SEQ_SCAN projects WHERE (status NOT IN ('Completed', 'On Hold'))  rows=239 (scans 500)  0.22 ms
+--           NESTED_LOOP_JOIN amount > avg_pending_amount  rows=2127  0.14 ms
+--             SEQ_SCAN transactions WHERE payment_status='Pending' + DYNAMIC FILTER amount>64552.29954071917  rows=2127 (scans 50000)  2.04 ms   <-- slowest operator
+--             UNGROUPED_AGGREGATE avg(#0)  rows=1  0.04 ms
+--               SEQ_SCAN transactions WHERE payment_status='Pending'  rows=8927 (scans 50000)  0.60 ms
+--
+--   The same operators, row counts and slowest operator as the original: DuckDB's optimiser had
+--   already produced this plan, so the rewrite changes nothing there (0.97x measured, i.e. ~1.0x).
+--
+--   REWRITTEN QUERY, SQLite EXPLAIN QUERY PLAN with the 4c indexes (~8.98 ms). This is the
+--   confirmation that the indexes are used: the three full scans of the original plan (SCAN t,
+--   SCAN p, SCAN e) became index lookups (SEARCH ... USING INDEX):
+--
+--     2 CO-ROUTINE pending_avg
+--     5 SEARCH transactions USING COVERING INDEX idx_transactions_payment_status_amount (payment_status=?)
+--     24 SCAN pending_avg
+--     27 SEARCH transactions USING INDEX idx_transactions_payment_status_amount (payment_status=? AND amount>?)
+--     35 SEARCH projects USING INDEX idx_projects_project_id (project_id=?)
+--     48 SEARCH e USING INDEX idx_employees_employee_id (employee_id=?)
+--     74 USE TEMP B-TREE FOR ORDER BY
+--
 --   HONEST ATTRIBUTION: ~16x of the 18.3x comes from the indexes (original query +
 --   indexes = 10.31 ms); the query rewrite adds ~1.15x on top and is neutral on
 --   DuckDB. On DuckDB nothing helps because the optimiser already produces the
 --   efficient plan, so the >=10x target is only reproducible on an engine that
---   needs the help (nested loops, no supporting indexes) - which is what the
---   production row-store in the scenario is. Reproduce with:
+--   needs the help. The brief does not name one; I used SQLite with automatic
+--   indexing turned off (nested-loop joins, no supporting indexes) so that the effect of
+--   the indexes is visible. Reproduce with:
 --     python solutions/submissions/Akanksha/02_sql_and_viz/benchmark_query_optimisation.py
 --
 -- WHAT CHANGED AND WHY:

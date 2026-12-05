@@ -1,11 +1,11 @@
 {
-  "run": "2026-12-05T18:25:03",
+  "run": "2026-12-05T19:25:27",
   "statements": 47,
   "checks": [
     {
       "check": "data_model.sql runs start to finish on an empty database",
       "passed": true,
-      "detail": "47 statements in 3.5s"
+      "detail": "47 statements in 2.8s"
     },
     {
       "check": "SCD2: no employee has two current rows",
@@ -86,6 +86,31 @@
       "check": "V7: approved transactions without an employee_key are counted, not hidden",
       "passed": true,
       "detail": "SQL finds 25; independent pandas count (date before approver's first known date) = 25; comment says 25"
+    },
+    {
+      "check": "dim_employee is built from outputs/employees_salary_history_clean.csv (not the raw file)",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "check": "Q2: 0 rows, and the max active projects per manager stated in its comment is right",
+      "passed": true,
+      "detail": "max per manager = 3, comment says 3"
+    },
+    {
+      "check": "Q3: 0 rows, and the top vendor named in its comment is right",
+      "passed": true,
+      "detail": "top vendor Integra Tech 4.36%, comment says Integra Tech 4.36%"
+    },
+    {
+      "check": "Q5: month-over-month is NULL unless the previous row is the previous calendar month; gap count in its comment is right",
+      "passed": true,
+      "detail": "726 rows, 20 gap months (comment says 20), 0 month-over-month values differ from the independent calculation"
+    },
+    {
+      "check": "Section 4: each of the 4 real plans (DuckDB and SQLite, before and after) is pasted in data_model.sql unchanged",
+      "passed": true,
+      "detail": "4 plans, 32 lines checked"
     }
   ],
   "all_passed": true

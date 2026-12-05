@@ -1,0 +1,41 @@
+=== DuckDB EXPLAIN ANALYZE (trimmed) - ORIGINAL, no indexes ===
+total 11.37 ms, 923 rows returned, 101500 rows scanned in total
+ORDER_BY e.department ASC, t.amount DESC  rows=923  0.41 ms
+  HASH_JOIN employee_id = project_manager_id  rows=923  0.47 ms
+    SEQ_SCAN employees  rows=147 (scans 1000)  0.09 ms
+    HASH_JOIN project_id = project_id  rows=923  0.90 ms
+      SEQ_SCAN projects WHERE (status NOT IN ('Completed', 'On Hold'))  rows=239 (scans 500)  0.07 ms
+      NESTED_LOOP_JOIN amount > SUBQUERY  rows=2127  0.16 ms
+        SEQ_SCAN transactions WHERE payment_status='Pending' + DYNAMIC FILTER amount>64552.29954071917  rows=2127 (scans 50000)  2.06 ms   <-- slowest operator
+        UNGROUPED_AGGREGATE "first"(#0), count_star()  rows=1  0.01 ms
+          UNGROUPED_AGGREGATE avg(#0)  rows=1  0.05 ms
+            SEQ_SCAN transactions WHERE payment_status='Pending'  rows=8927 (scans 50000)  0.63 ms
+
+=== DuckDB EXPLAIN ANALYZE (trimmed) - REWRITTEN, no indexes ===
+total 10.60 ms, 923 rows returned, 101500 rows scanned in total
+ORDER_BY e.department ASC, t.amount DESC  rows=923  0.36 ms
+  HASH_JOIN employee_id = project_manager_id  rows=923  0.53 ms
+    SEQ_SCAN employees  rows=147 (scans 1000)  0.63 ms
+    HASH_JOIN project_id = project_id  rows=923  0.80 ms
+      SEQ_SCAN projects WHERE (status NOT IN ('Completed', 'On Hold'))  rows=239 (scans 500)  0.07 ms
+      NESTED_LOOP_JOIN amount > avg_pending_amount  rows=2127  0.12 ms
+        SEQ_SCAN transactions WHERE payment_status='Pending' + DYNAMIC FILTER amount>64552.29954071917  rows=2127 (scans 50000)  2.05 ms   <-- slowest operator
+        UNGROUPED_AGGREGATE avg(#0)  rows=1  0.04 ms
+          SEQ_SCAN transactions WHERE payment_status='Pending'  rows=8927 (scans 50000)  0.61 ms
+
+=== SQLite EXPLAIN QUERY PLAN - ORIGINAL, no indexes ===
+5 SCAN t
+13 SCALAR SUBQUERY 1
+18 SCAN transactions
+31 SCAN p
+43 SCAN e
+67 USE TEMP B-TREE FOR ORDER BY
+
+=== SQLite EXPLAIN QUERY PLAN - REWRITTEN, with the section 4c indexes ===
+2 CO-ROUTINE pending_avg
+5 SEARCH transactions USING COVERING INDEX idx_transactions_payment_status_amount (payment_status=?)
+24 SCAN pending_avg
+27 SEARCH transactions USING INDEX idx_transactions_payment_status_amount (payment_status=? AND amount>?)
+35 SEARCH projects USING INDEX idx_projects_project_id (project_id=?)
+48 SEARCH e USING INDEX idx_employees_employee_id (employee_id=?)
+74 USE TEMP B-TREE FOR ORDER BY
