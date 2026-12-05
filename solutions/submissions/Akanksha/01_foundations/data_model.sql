@@ -528,7 +528,7 @@ HAVING COUNT(*) > 1;
 SELECT employee_id, COUNT(*) AS version_count
 FROM dim_employee
 GROUP BY employee_id
-ORDER BY version_count DESC
+ORDER BY version_count DESC, employee_id   -- employee_id breaks ties, so the same 10 employees are listed on every run
 LIMIT 10;
 
 -- V3: Self-join to detect overlapping periods per employee.

@@ -1,15 +1,15 @@
-Statement-by-statement results of data_model.sql (2026-12-05T22:47:41)
+Statement-by-statement results of data_model.sql (2026-12-05T23:00:29)
 
 #24 SELECT employee_id, COUNT(*) AS current_count FROM dim_employee WHERE is_current = TRUE GROUP BY employee_id H
    rows=0 cols=['employee_id', 'current_count']
 
 #25 SELECT employee_id, COUNT(*) AS version_count FROM dim_employee GROUP BY employee_id ORDER BY version_count DE
    rows=10 cols=['employee_id', 'version_count']
-   ('EMP0381', '5')
-   ('EMP0772', '5')
-   ('EMP0535', '5')
+   ('EMP0026', '5')
+   ('EMP0070', '5')
    ('EMP0115', '5')
-   ('EMP0244', '5')
+   ('EMP0121', '5')
+   ('EMP0135', '5')
 
 #26 SELECT a.employee_id, a.employee_key AS version_a, b.employee_key AS version_b, a.valid_from AS a_start, a.val
    rows=0 cols=['employee_id', 'version_a', 'version_b', 'a_start', 'a_end', 'b_start', 'b_end']
