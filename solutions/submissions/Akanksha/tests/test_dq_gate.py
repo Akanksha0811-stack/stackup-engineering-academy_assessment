@@ -283,6 +283,17 @@ def test_pipeline_aborts_and_writes_nothing_when_data_is_bad(tmp_path, monkeypat
     assert (out / "dq_report_projects_raw.md").exists()                  # the reason is on disk
 
 
+def test_write_outputs_can_stage_without_touching_the_output_folder(clean_tables, tmp_path, monkeypatch):
+    """The Airflow DAG stages the gated files in a run folder and moves them into OUTPUT_DIR later."""
+    monkeypatch.setattr(etl, "OUTPUT_DIR", str(tmp_path / "outputs"))
+    staging = tmp_path / "staging"
+    files = etl.write_outputs(clean_tables["projects"], clean_tables["employees"], clean_tables["transactions"],
+                              salary_history=clean_tables["employees_salary_history"], output_dir=str(staging))
+    assert len(files) == 5 and all(os.path.dirname(f) == str(staging) for f in files)
+    assert (staging / "pipeline_summary.txt").exists() and (staging / "transactions_clean.csv").exists()
+    assert not (tmp_path / "outputs").exists()                              # nothing leaked into OUTPUT_DIR
+
+
 def test_pipeline_runs_clean_and_flags_missing_amounts(tmp_path, monkeypatch):
     monkeypatch.setattr(etl, "DATA_DIR", DATASETS)
     monkeypatch.setattr(etl, "OUTPUT_DIR", str(tmp_path))

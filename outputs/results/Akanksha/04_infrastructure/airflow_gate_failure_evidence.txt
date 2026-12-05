@@ -1,11 +1,11 @@
-Airflow DQ-gate failure test - captured from a real run (Airflow 2.7.3 in Docker), 2026-11-28
+Airflow DQ-gate failure test - captured from a real run (Airflow 2.7.3 in Docker), 2026-12-05
 ==========================================================================================
 
 Command (inside presight-airflow-scheduler), pointing the DAG at a COPY of the datasets in which
 one employees_salary_history row names an employee that does not exist (EMP9999):
 
     DATA_DIR=/tmp/bad_datasets OUTPUT_DIR=/tmp/bad_outputs \
-      airflow dags test presight_etl_pipeline 2026-11-21
+      airflow dags test presight_etl_pipeline 2026-12-05T10:00:00
 
 What happened (verbatim lines from the log, ANSI colour codes removed):
 
@@ -15,13 +15,29 @@ What happened (verbatim lines from the log, ANSI colour codes removed):
   Marking task as SUCCESS. dag_id=presight_etl_pipeline, task_id=extract_transactions
   WARNING - DQ FAIL [employees_salary_history/raw] referential_integrity: employee_id->employees.employee_id: 1 orphaned (e.g. EMP9999) [BLOCKING]
   ERROR - Task failed with exception
-  dq_framework.DataQualityGateError: Data quality gate FAILED (raw stage): employees_salary_history.referential_integrity -> employee_id->employees.employee_id: 1 orphaned (e.g. EMP9999)
-  Marking task as UP_FOR_RETRY. dag_id=presight_etl_pipeline, task_id=validate_data_quality
+  DataQualityGateFailure: Data quality gate FAILED (raw stage): employees_salary_history.referential_integrity -> employee_id->employees.employee_id: 1 orphaned (e.g. EMP9999)
+  INFO - Immediate failure requested. Marking task as FAILED. dag_id=presight_etl_pipeline, task_id=validate_data_quality
+
+Task states afterwards (airflow tasks states-for-dag-run presight_etl_pipeline 2026-12-05T10:00:00):
+
+  start                     success
+  extract_projects          success
+  extract_employees         success
+  extract_transactions      success
+  validate_data_quality     failed
+  transform_and_enrich      upstream_failed
+  load_to_output            upstream_failed
+  generate_pipeline_report  upstream_failed
+  end                       upstream_failed
 
 Result:
-  - validate_data_quality FAILED (DataQualityGateError is a ValueError, as the brief requires) and went to retry
-  - downstream tasks that ran (transform_and_enrich, load_to_output, generate_pipeline_report): 0
-  - clean data files written to the output folder: 0
+  - validate_data_quality FAILED at once (DataQualityGateFailure is a ValueError, as the brief
+    requires, and an AirflowFailException, so it is NOT retried); lines mentioning UP_FOR_RETRY: 0
+  - the 4 downstream tasks never ran (upstream_failed)
+  - clean data files written to the output folder: 0 (only the raw-stage DQ reports; no _staging folder)
+
+Before 2026-12-05 the same failure was retried twice (retries=2, 5 minutes apart) although the data
+cannot change between attempts. The retries=2 setting still applies to every other kind of error.
 
 Earlier the same test was run with 40% of transactions.amount nulled: the gate raised on
 "transactions.completeness ... amount=0.591 (min 0.95) | CRITICAL (<80% on key column)" and the

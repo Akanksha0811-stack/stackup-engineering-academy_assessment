@@ -366,25 +366,28 @@ def enrich_transactions(
 
 def write_outputs(projects: pd.DataFrame, employees: pd.DataFrame, transactions: pd.DataFrame,
                   elapsed_seconds: float = None, dq_summaries: dict = None, raw_counts: dict = None,
-                  salary_history: pd.DataFrame = None) -> list:
+                  salary_history: pd.DataFrame = None, output_dir: str = None) -> list:
     """
-    Write the clean CSVs and pipeline_summary.txt to OUTPUT_DIR; return the list of files written.
+    Write the clean CSVs and pipeline_summary.txt to output_dir (default OUTPUT_DIR); return the
+    list of files written. The Airflow DAG passes a staging folder here and moves the files into
+    OUTPUT_DIR in a later task.
 
     Every figure in the summary is computed from the data being written, so the
     summary can never disagree with the outputs.
     """
     logger.info("Writing outputs...")
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    out_dir = output_dir or OUTPUT_DIR
+    os.makedirs(out_dir, exist_ok=True)
 
-    projects.to_csv(os.path.join(OUTPUT_DIR, "projects_clean.csv"), index=False)
-    employees.to_csv(os.path.join(OUTPUT_DIR, "employees_clean.csv"), index=False)
-    transactions.to_csv(os.path.join(OUTPUT_DIR, "transactions_clean.csv"), index=False)
+    projects.to_csv(os.path.join(out_dir, "projects_clean.csv"), index=False)
+    employees.to_csv(os.path.join(out_dir, "employees_clean.csv"), index=False)
+    transactions.to_csv(os.path.join(out_dir, "transactions_clean.csv"), index=False)
     logger.info(f"Wrote projects_clean.csv ({len(projects)} rows)")
     logger.info(f"Wrote employees_clean.csv ({len(employees)} rows)")
     logger.info(f"Wrote transactions_clean.csv ({len(transactions)} rows)")
     written = ["projects_clean.csv", "employees_clean.csv", "transactions_clean.csv"]
     if salary_history is not None:
-        salary_history.to_csv(os.path.join(OUTPUT_DIR, "employees_salary_history_clean.csv"), index=False)
+        salary_history.to_csv(os.path.join(out_dir, "employees_salary_history_clean.csv"), index=False)
         logger.info(f"Wrote employees_salary_history_clean.csv ({len(salary_history)} rows)")
         written.append("employees_salary_history_clean.csv")
 
@@ -392,7 +395,7 @@ def write_outputs(projects: pd.DataFrame, employees: pd.DataFrame, transactions:
         return int(frame[col].sum()) if col in frame.columns else 0
 
     raw_counts = raw_counts or {}
-    summary_path = os.path.join(OUTPUT_DIR, "pipeline_summary.txt")
+    summary_path = os.path.join(out_dir, "pipeline_summary.txt")
     with open(summary_path, "w", encoding="utf-8") as f:
         f.write(f"Pipeline run timestamp: {datetime.now().isoformat()}\n")
         if elapsed_seconds:
@@ -429,7 +432,7 @@ def write_outputs(projects: pd.DataFrame, employees: pd.DataFrame, transactions:
                     f.write(f"[{stage:<5}] {ds:<25} checks={r['checks_run']} passed={r['checks_passed']} "
                             f"failed={r['checks_failed']} gate={state}\n")
     logger.info("Wrote pipeline_summary.txt")
-    return [os.path.join(OUTPUT_DIR, p) for p in written + ["pipeline_summary.txt"]]
+    return [os.path.join(out_dir, p) for p in written + ["pipeline_summary.txt"]]
 
 
 # ==============================================================================

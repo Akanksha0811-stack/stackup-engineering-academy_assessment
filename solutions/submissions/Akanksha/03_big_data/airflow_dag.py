@@ -12,10 +12,16 @@ Follows tasks/03_big_data/INSTRUCTIONS.md section 3.3:
   3.3c  start -> [3 extracts in parallel] -> validate_data_quality -> transform_and_enrich
         -> load_to_output -> generate_pipeline_report -> end
   3.3d  validate_data_quality reloads all three datasets, runs run_data_quality_checks() on
-        each and RAISES ValueError (DataQualityGateError) when a blocking check fails - e.g.
+        each and RAISES a ValueError (DataQualityGateFailure) when a blocking check fails - e.g.
         completeness < 80% on a key column. Default trigger rules mean nothing downstream runs.
+        A gate failure is not retried (the data would not change); retries=2 applies to other errors.
   3.3e  generate_pipeline_report pulls the XComs and writes
         outputs/pipeline_report_<execution_date>.txt
+
+transform_and_enrich runs the clean-stage gate and then writes the clean files and
+pipeline_summary.txt (with DQ results and execution time) to a run-specific staging folder,
+outputs/_staging/<run_id>/; load_to_output only moves them into outputs/. So the files that land
+are exactly the data that passed the gate.
 
 An earlier version of this file orchestrated the event-stream data with a check that could not
 fail and no schedule. This version orchestrates the batch ETL from Task 2.2, reusing the exact
@@ -34,13 +40,17 @@ and datasets/ and outputs/ are already mounted by docker-compose.yml.
 
 Written for Python 3.8 / Airflow 2.7 (the version in docker-compose.yml).
 """
+import functools
 import logging
 import os
+import re
 import sys
+import time
 from datetime import timedelta
 
 import pendulum
 from airflow import DAG
+from airflow.exceptions import AirflowFailException
 from airflow.operators.empty import EmptyOperator
 from airflow.operators.python import PythonOperator
 
@@ -60,6 +70,16 @@ import etl_pipeline as etl  # noqa: E402  (the Task 2.2 pipeline: one implementa
 DATA_DIR = etl.DATA_DIR
 OUTPUT_DIR = etl.OUTPUT_DIR
 DUBAI = pendulum.timezone("Asia/Dubai")
+
+
+class DataQualityGateFailure(AirflowFailException, ValueError):
+    """A blocking data-quality failure.
+
+    It is a ValueError, as the brief requires for the gate, and also an AirflowFailException:
+    the data is unchanged on a retry, so retrying would only fail again after 2 x 5 minutes.
+    Failing at once marks the task FAILED (not UP_FOR_RETRY) and downstream tasks become
+    UPSTREAM_FAILED. The retries=2 in default_args still apply to every other kind of error.
+    """
 
 
 # ------------------------------------------------------------------ helpers
@@ -90,14 +110,36 @@ def _run_gate(tables, stage):
     """Run run_data_quality_checks() on every dataset, write the reports, then enforce the gate."""
     results = {name: etl.run_data_quality_checks(df, name, tables=tables, stage=stage) for name, df in tables.items()}
     etl.dq.write_reports(results, OUTPUT_DIR)
-    etl.dq.enforce_gate(results)  # raises DataQualityGateError(ValueError) on any blocking failure
+    try:
+        etl.dq.enforce_gate(results)  # raises DataQualityGateError(ValueError) on any blocking failure
+    except etl.DataQualityGateError as exc:
+        raise DataQualityGateFailure(str(exc)) from exc
     return results
 
 
 def _summarise(results):
     return {name: {"checks_run": r["checks_run"], "checks_passed": r["checks_passed"],
-                   "checks_failed": r["checks_failed"], "blocking_failures": r["blocking_failures"]}
+                   "checks_failed": r["checks_failed"], "blocking_failures": r["blocking_failures"],
+                   "gate_passed": not r["blocking_failures"]}
             for name, r in results.items()}
+
+
+def _timed(task):
+    """Record how long a task's work took (XCom 'seconds'); the summary adds them up along the critical path."""
+    @functools.wraps(task)
+    def wrapper(**context):
+        started = time.time()
+        try:
+            return task(**context)
+        finally:
+            context["ti"].xcom_push(key="seconds", value=round(time.time() - started, 2))
+    return wrapper
+
+
+def _staging_dir(context):
+    """Run-specific folder inside OUTPUT_DIR (same filesystem, so a move is a rename)."""
+    run = re.sub(r"[^A-Za-z0-9_.-]", "_", context["run_id"])  # run ids contain ':' and '+'
+    return os.path.join(OUTPUT_DIR, "_staging", run)
 
 
 def alert_on_failure(context):
@@ -109,26 +151,30 @@ def alert_on_failure(context):
 
 
 # ------------------------------------------------------------------ tasks
+@_timed
 def extract_projects(**context):
     df = etl.load_projects(os.path.join(DATA_DIR, "projects.csv"))
     context["ti"].xcom_push(key="projects_raw_count", value=len(df))
     logger.info("Extracted %d project rows", len(df))
 
 
+@_timed
 def extract_employees(**context):
     df = etl.load_employees(os.path.join(DATA_DIR, "employees.csv"))
     context["ti"].xcom_push(key="employees_raw_count", value=len(df))
     logger.info("Extracted %d employee rows", len(df))
 
 
+@_timed
 def extract_transactions(**context):
     df = etl.load_transactions(os.path.join(DATA_DIR, "transactions.json"))
     context["ti"].xcom_push(key="transactions_raw_count", value=len(df))
     logger.info("Extracted %d transaction rows", len(df))
 
 
+@_timed
 def validate_data_quality(**context):
-    """DQ GATE. Raises ValueError (DataQualityGateError) -> task fails -> downstream tasks do not run."""
+    """DQ GATE. Raises DataQualityGateFailure (a ValueError) -> task FAILED, no retry, downstream tasks do not run."""
     raw = _load_raw()
     context["ti"].xcom_push(key="history_raw_count", value=len(raw["employees_salary_history"]))
     results = _run_gate(raw, stage="raw")
@@ -138,21 +184,56 @@ def validate_data_quality(**context):
 
 
 def transform_and_enrich(**context):
-    clean = _build_clean(_load_raw())
+    """Clean, enrich, run the clean-stage gate, and only THEN write the outputs - into a staging folder.
+
+    What is staged is exactly what passed the gate; load_to_output() only moves it into place.
+    """
+    started = time.time()
+    ti = context["ti"]
+    raw = _load_raw()
+    clean = _build_clean(raw)
     results = _run_gate(clean, stage="clean")  # what cleaning should have fixed must now pass
     counts = {name: len(df) for name, df in clean.items()}
-    context["ti"].xcom_push(key="clean_counts", value=counts)
-    context["ti"].xcom_push(key="dq_clean_summary", value=_summarise(results))
-    logger.info("Transformed and enriched: %s", counts)
+    dq_clean = _summarise(results)
+    ti.xcom_push(key="clean_counts", value=counts)
+    ti.xcom_push(key="dq_clean_summary", value=dq_clean)
+
+    # Execution time = the critical path of task run times: slowest extract + gate + this task so far.
+    seconds = lambda task: float(ti.xcom_pull(key="seconds", task_ids=task) or 0)  # noqa: E731
+    elapsed = (max(seconds(t) for t in ("extract_projects", "extract_employees", "extract_transactions"))
+               + seconds("validate_data_quality") + (time.time() - started))
+
+    staging = _staging_dir(context)
+    staged = etl.write_outputs(clean["projects"], clean["employees"], clean["transactions"],
+                               elapsed_seconds=elapsed,
+                               dq_summaries={"raw": ti.xcom_pull(key="dq_raw_summary", task_ids="validate_data_quality"),
+                                             "clean": dq_clean},
+                               raw_counts={k: len(v) for k, v in raw.items()},
+                               salary_history=clean["employees_salary_history"], output_dir=staging)
+    ti.xcom_push(key="staged_files", value=staged)
+    logger.info("Transformed and enriched: %s (staged in %s)", counts, staging)
 
 
 def load_to_output(**context):
-    raw = _load_raw()
-    clean = _build_clean(raw)
-    files = etl.write_outputs(clean["projects"], clean["employees"], clean["transactions"],
-                              raw_counts={k: len(v) for k, v in raw.items()},
-                              salary_history=clean["employees_salary_history"])
-    context["ti"].xcom_push(key="files_written", value=files)
+    """Move the staged files (the data that passed the gate) into OUTPUT_DIR. Safe to retry."""
+    ti = context["ti"]
+    staged = ti.xcom_pull(key="staged_files", task_ids="transform_and_enrich") or []
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    files = []
+    for path in staged:
+        dest = os.path.join(OUTPUT_DIR, os.path.basename(path))
+        if os.path.exists(path):
+            os.replace(path, dest)          # same filesystem: an atomic rename
+        elif not os.path.exists(dest):
+            raise FileNotFoundError("neither the staged file nor the output exists: %s" % path)
+        files.append(dest)
+    for folder in {os.path.dirname(p) for p in staged}:   # remove the empty staging folder (and _staging if empty)
+        for d in (folder, os.path.dirname(folder)):
+            try:
+                os.rmdir(d)
+            except OSError:
+                pass
+    ti.xcom_push(key="files_written", value=files)
     for path in files:
         logger.info("Wrote %s", path)
 
