@@ -1,15 +1,15 @@
-Statement-by-statement results of data_model.sql (2026-12-05T17:08:04)
+Statement-by-statement results of data_model.sql (2026-12-05T18:11:06)
 
 #24 SELECT employee_id, COUNT(*) AS current_count FROM dim_employee WHERE is_current = TRUE GROUP BY employee_id H
    rows=0 cols=['employee_id', 'current_count']
 
 #25 SELECT employee_id, COUNT(*) AS version_count FROM dim_employee GROUP BY employee_id ORDER BY version_count DE
    rows=10 cols=['employee_id', 'version_count']
-   ('EMP0380', '5')
-   ('EMP0413', '5')
-   ('EMP0527', '5')
-   ('EMP0610', '5')
-   ('EMP0832', '5')
+   ('EMP0359', '5')
+   ('EMP0492', '5')
+   ('EMP0738', '5')
+   ('EMP0807', '5')
+   ('EMP0955', '5')
 
 #26 SELECT a.employee_id, a.employee_key AS version_a, b.employee_key AS version_b, a.valid_from AS a_start, a.val
    rows=0 cols=['employee_id', 'version_a', 'version_b', 'a_start', 'a_end', 'b_start', 'b_end']
@@ -25,8 +25,11 @@ Statement-by-statement results of data_model.sql (2026-12-05T17:08:04)
    ('69830', '960', '500', '500')
 
 #30 SELECT department, SUM(budget) AS total_budget, SUM(actual_cost) AS total_actual_cost, ROUND(SUM(actual_cost) 
-   rows=1 cols=['department', 'total_budget', 'total_actual_cost', 'spend_percentage', 'over_budget']
-   ('Legal', '26490000.00', '23959404.00', '90.45', 'False')
+   rows=4 cols=['department', 'total_budget', 'total_actual_cost', 'spend_percentage', 'over_budget']
+   ('Legal', '25790000.00', '23959404.00', '92.9', 'False')
+   ('Procurement', '22060000.00', '20048714.00', '90.88', 'False')
+   ('Data Science', '15330000.00', '13928128.00', '90.86', 'False')
+   ('Finance', '30570000.00', '27581728.00', '90.22', 'False')
 
 #31 SELECT e.full_name, e.email, COUNT(*) AS active_project_count, SUM(p.budget) AS combined_budget_responsibility
    rows=0 cols=['full_name', 'email', 'active_project_count', 'combined_budget_responsibility', 'combined_actual_spend']

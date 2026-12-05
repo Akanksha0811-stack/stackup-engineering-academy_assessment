@@ -141,6 +141,24 @@ def main():
     # ---- business questions executed (Q1..Q6 are part of the script; report their row counts)
     business = [r for r in results if r["sql"].upper().startswith(("SELECT", "WITH")) and r["rows"] >= 0]
 
+    # ---- Q1 must leave out projects whose budget / actual_cost the ETL filled with 0 (flagged), and say how many
+    proj = pd.read_csv(os.path.join("outputs", "projects_clean.csv"))
+    unknown = proj.budget_was_missing | proj.actual_cost_was_missing
+    known = proj[~unknown].groupby("department")[["budget", "actual_cost"]].sum()
+    known["pct"] = (known.actual_cost / known.budget * 100).round(2)
+    expected_q1 = known[known.pct > 90].pct.to_dict()
+    q1_rows = next(r for r in business if r["sql"].startswith("SELECT department, SUM(budget)"))
+    got_q1 = {row[0]: float(row[3]) for row in q1_rows["head"]}
+    # The Q1 comment in data_model.sql hard-codes the exclusion counts; fail if they stop matching the data.
+    neither = int((proj.budget_was_missing & proj.actual_cost_was_missing).sum())
+    cost_only = int((proj.actual_cost_was_missing & ~proj.budget_was_missing).sum())
+    c = re.search(r"(\d+) of (\d+) projects are excluded \((\d+) with neither value, (\d+) with a budget but no recorded cost\)", sql)
+    comment_ok = bool(c) and tuple(map(int, c.groups())) == (int(unknown.sum()), len(proj), neither, cost_only)
+    check("Q1 excludes projects with unknown (zero-filled) budget or cost",
+          got_q1 == expected_q1 and q1_rows["rows"] == len(expected_q1) and comment_ok,
+          "%d projects excluded; Q1 returns %d departments %s; counts in the Q1 comment %s the data" % (
+              unknown.sum(), q1_rows["rows"], got_q1, "match" if comment_ok else "DO NOT match"))
+
     os.makedirs(OUT_DIR, exist_ok=True)
     with open(os.path.join(OUT_DIR, "sql_workflow_run.json"), "w", encoding="utf-8") as f:
         json.dump({"run": datetime.now().isoformat(timespec="seconds"), "statements": len(statements),

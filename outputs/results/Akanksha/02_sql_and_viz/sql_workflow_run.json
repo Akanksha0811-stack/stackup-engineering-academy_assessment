@@ -1,11 +1,11 @@
 {
-  "run": "2026-12-05T17:08:04",
+  "run": "2026-12-05T18:11:06",
   "statements": 46,
   "checks": [
     {
       "check": "data_model.sql runs start to finish on an empty database",
       "passed": true,
-      "detail": "46 statements in 2.4s"
+      "detail": "46 statements in 2.8s"
     },
     {
       "check": "SCD2: no employee has two current rows",
@@ -76,6 +76,11 @@
       "check": "Task 2.3: original and rewritten queries return identical results",
       "passed": true,
       "detail": "923 rows"
+    },
+    {
+      "check": "Q1 excludes projects with unknown (zero-filled) budget or cost",
+      "passed": true,
+      "detail": "60 projects excluded; Q1 returns 4 departments {'Legal': 92.9, 'Procurement': 90.88, 'Data Science': 90.86, 'Finance': 90.22}; counts in the Q1 comment match the data"
     }
   ],
   "all_passed": true

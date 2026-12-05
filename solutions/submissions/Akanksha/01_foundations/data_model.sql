@@ -107,7 +107,11 @@ CREATE TABLE dim_project (
     risk_level             VARCHAR(10),
     priority               VARCHAR(20),
     region                 VARCHAR(50),
-    project_manager_id     VARCHAR(20)   -- natural key, resolved to employee_key via dim_employee at query time
+    project_manager_id     VARCHAR(20),  -- natural key, resolved to employee_key via dim_employee at query time
+    -- The ETL replaces a missing budget / actual_cost with 0 (as the brief asks) and flags it. The flags
+    -- keep "unknown" distinguishable from a genuine 0 so spend-vs-budget maths can exclude those rows.
+    budget_was_missing      BOOLEAN,
+    actual_cost_was_missing BOOLEAN
 );
 
 
@@ -210,7 +214,7 @@ SELECT
     project_id, project_name, department, status, status_category,
     start_date, end_date, budget, actual_cost, budget_variance,
     is_over_budget, duration_days, budget_utilisation_pct, risk_level,
-    priority, region, project_manager_id
+    priority, region, project_manager_id, budget_was_missing, actual_cost_was_missing
 FROM read_csv_auto('outputs/projects_clean.csv');
 
 -- Load dim_vendor: distinct vendors extracted directly from the
@@ -591,6 +595,11 @@ FROM bridge_employee_project;
 -- dim_project (current-state dimension, one row per project). Spend
 -- percentage is computed post-aggregation (not averaged per-project) to
 -- correctly weight larger projects.
+-- Unknown costs: the ETL replaces a missing budget / actual_cost with 0 and flags it. Counting such a
+-- project's budget while its unknown cost counts as 0 would drag spend % down (the same bias removed
+-- from transaction amounts), so both sums use only projects where budget AND actual_cost are known.
+-- 60 of 500 projects are excluded (32 with neither value, 28 with a budget but no recorded cost).
+-- Without the exclusion only Legal (90.4%) qualifies; with it four departments do.
 SELECT
     department,
     SUM(budget) AS total_budget,
@@ -598,6 +607,7 @@ SELECT
     ROUND(SUM(actual_cost) / NULLIF(SUM(budget), 0) * 100, 2) AS spend_percentage,
     (SUM(actual_cost) > SUM(budget)) AS over_budget
 FROM dim_project
+WHERE NOT budget_was_missing AND NOT actual_cost_was_missing
 GROUP BY department
 HAVING SUM(actual_cost) / NULLIF(SUM(budget), 0) > 0.90
 ORDER BY spend_percentage DESC;

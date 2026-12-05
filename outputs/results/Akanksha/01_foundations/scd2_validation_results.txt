@@ -1,4 +1,4 @@
-Task 1.2 - SCD2 / bridge validation (data_model.sql run on an empty DuckDB, 2026-12-05T17:08:04)
+Task 1.2 - SCD2 / bridge validation (data_model.sql run on an empty DuckDB, 2026-12-05T18:11:06)
 
 Assertions
   [PASS] SCD2: no employee has two current rows 
@@ -19,11 +19,11 @@ Validation queries (zero rows = integrity holds)
 
 #25 SELECT employee_id, COUNT(*) AS version_count FROM dim_employee GROUP BY employee_id ORDER BY version_count DE
    rows=10 cols=['employee_id', 'version_count']
-   ('EMP0380', '5')
-   ('EMP0413', '5')
-   ('EMP0527', '5')
-   ('EMP0610', '5')
-   ('EMP0832', '5')
+   ('EMP0359', '5')
+   ('EMP0492', '5')
+   ('EMP0738', '5')
+   ('EMP0807', '5')
+   ('EMP0955', '5')
 
 #26 SELECT a.employee_id, a.employee_key AS version_a, b.employee_key AS version_b, a.valid_from AS a_start, a.val
    rows=0 cols=['employee_id', 'version_a', 'version_b', 'a_start', 'a_end', 'b_start', 'b_end']
