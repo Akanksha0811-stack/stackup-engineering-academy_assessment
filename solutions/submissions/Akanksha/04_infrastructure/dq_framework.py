@@ -523,16 +523,24 @@ def render_markdown(res):
     return "\n".join(lines) + "\n"
 
 
+def _write_text_atomic(path, write):
+    """Write to a temporary name, then rename over `path` (needs only a writable folder; see etl_pipeline.write_outputs)."""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        write(f)
+    os.replace(tmp, path)
+
+
 def write_reports(all_results, report_dir):
     os.makedirs(report_dir, exist_ok=True)
     stage = next(iter(all_results.values()))["stage"]
     suffix = "" if stage == "clean" else "_%s" % stage
     for name, res in all_results.items():
-        with open(os.path.join(report_dir, "dq_report_%s%s.md" % (name, suffix)), "w", encoding="utf-8") as f:
-            f.write(render_markdown(res))
-    with open(os.path.join(report_dir, "dq_report%s.json" % suffix), "w", encoding="utf-8") as f:
-        json.dump({"run_timestamp": datetime.now().isoformat(), "stage": stage, "datasets": all_results},
-                  f, indent=2, default=_jsonable)
+        _write_text_atomic(os.path.join(report_dir, "dq_report_%s%s.md" % (name, suffix)),
+                           lambda f, res=res: f.write(render_markdown(res)))
+    _write_text_atomic(os.path.join(report_dir, "dq_report%s.json" % suffix),
+                       lambda f: json.dump({"run_timestamp": datetime.now().isoformat(), "stage": stage,
+                                            "datasets": all_results}, f, indent=2, default=_jsonable))
 
 
 # ------------------------------------------------------------------ CLI

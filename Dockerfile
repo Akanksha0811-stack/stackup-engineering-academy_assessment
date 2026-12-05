@@ -43,7 +43,9 @@ COPY solutions/submissions/Akanksha/04_infrastructure/dq_config.yaml .
 # Source data (the events stream is excluded by .dockerignore - the ETL does not use it).
 COPY datasets/projects.csv datasets/employees.csv datasets/transactions.json datasets/employees_salary_history.csv /app/datasets/
 
-RUN mkdir -p /app/outputs && chown -R etl:etl /app
+# Only the output folder is writable by the runtime user. The code and the datasets stay owned by
+# root (read-only to the pipeline), and no chown over /app means no duplicated data layer.
+RUN mkdir -p /app/outputs && chown etl:etl /app/outputs
 USER etl
 
 # Exit code 0 = success, 2 = stopped by the data-quality gate.

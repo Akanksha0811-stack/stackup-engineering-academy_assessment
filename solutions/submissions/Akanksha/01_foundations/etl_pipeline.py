@@ -379,15 +379,26 @@ def write_outputs(projects: pd.DataFrame, employees: pd.DataFrame, transactions:
     out_dir = output_dir or OUTPUT_DIR
     os.makedirs(out_dir, exist_ok=True)
 
-    projects.to_csv(os.path.join(out_dir, "projects_clean.csv"), index=False)
-    employees.to_csv(os.path.join(out_dir, "employees_clean.csv"), index=False)
-    transactions.to_csv(os.path.join(out_dir, "transactions_clean.csv"), index=False)
+    def write_file(name, write):
+        """Write to a temporary name, then rename it over the target.
+
+        Renaming needs only a writable FOLDER, so a file left read-only by another user (for example
+        by Airflow on a shared mount) is still replaced, and a crash never leaves a half-written output.
+        """
+        path = os.path.join(out_dir, name)
+        tmp = path + ".tmp"
+        write(tmp)
+        os.replace(tmp, path)
+
+    write_file("projects_clean.csv", lambda p: projects.to_csv(p, index=False))
+    write_file("employees_clean.csv", lambda p: employees.to_csv(p, index=False))
+    write_file("transactions_clean.csv", lambda p: transactions.to_csv(p, index=False))
     logger.info(f"Wrote projects_clean.csv ({len(projects)} rows)")
     logger.info(f"Wrote employees_clean.csv ({len(employees)} rows)")
     logger.info(f"Wrote transactions_clean.csv ({len(transactions)} rows)")
     written = ["projects_clean.csv", "employees_clean.csv", "transactions_clean.csv"]
     if salary_history is not None:
-        salary_history.to_csv(os.path.join(out_dir, "employees_salary_history_clean.csv"), index=False)
+        write_file("employees_salary_history_clean.csv", lambda p: salary_history.to_csv(p, index=False))
         logger.info(f"Wrote employees_salary_history_clean.csv ({len(salary_history)} rows)")
         written.append("employees_salary_history_clean.csv")
 
@@ -396,7 +407,8 @@ def write_outputs(projects: pd.DataFrame, employees: pd.DataFrame, transactions:
 
     raw_counts = raw_counts or {}
     summary_path = os.path.join(out_dir, "pipeline_summary.txt")
-    with open(summary_path, "w", encoding="utf-8") as f:
+    summary_tmp = summary_path + ".tmp"
+    with open(summary_tmp, "w", encoding="utf-8") as f:
         f.write(f"Pipeline run timestamp: {datetime.now().isoformat()}\n")
         if elapsed_seconds:
             f.write(f"Pipeline execution time: {elapsed_seconds:.2f} seconds (target < 30s)\n")
@@ -431,6 +443,7 @@ def write_outputs(projects: pd.DataFrame, employees: pd.DataFrame, transactions:
                     state = "PASS" if r["gate_passed"] else "BLOCKED"
                     f.write(f"[{stage:<5}] {ds:<25} checks={r['checks_run']} passed={r['checks_passed']} "
                             f"failed={r['checks_failed']} gate={state}\n")
+    os.replace(summary_tmp, summary_path)
     logger.info("Wrote pipeline_summary.txt")
     return [os.path.join(out_dir, p) for p in written + ["pipeline_summary.txt"]]
 

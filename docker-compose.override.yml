@@ -13,6 +13,7 @@ services:
   etl:
     build: .
     image: presight-etl
+    profiles: ["etl"]          # not started by `docker compose up -d`; run it explicitly with `docker compose run --rm etl`
     environment:
       DATA_DIR: /app/datasets
       OUTPUT_DIR: /app/outputs

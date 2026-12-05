@@ -12,6 +12,10 @@ venv/
 .vscode/
 .idea/
 *.log
+logs/
+.env
+*.env
+.ipynb_checkpoints/
 .DS_Store
 
 # Not used by the ETL image

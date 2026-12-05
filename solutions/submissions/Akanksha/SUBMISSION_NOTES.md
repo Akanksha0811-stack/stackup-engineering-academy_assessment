@@ -23,15 +23,15 @@ pip install -r requirements.txt pyspark               # root requirements.txt ha
 | 3.1 Spark | `python solutions/submissions/Akanksha/03_big_data/spark_pipeline.py` | 5 Parquet tables in `outputs/spark/`; see Windows note below |
 | 3.2 Kafka | `docker compose up -d zookeeper kafka` then `python solutions/submissions/Akanksha/03_big_data/kafka_streaming.py run` | resets topics, ~7 min, writes `outputs/kafka/summary.json` |
 | 3.3 Airflow | `docker compose up -d` then `docker exec presight-airflow-scheduler airflow dags trigger presight_etl_pipeline`; UI at http://localhost:8081 (admin / admin) | DAG `presight_etl_pipeline`, report in `outputs/pipeline_report_*.txt` |
-| 4.1 Docker | `docker build -t presight-etl .` then `docker run --rm -v "$(pwd)/outputs:/app/outputs" presight-etl` | **no datasets mount needed**; or `docker compose run --rm etl` |
+| 4.1 Docker | `docker build -t presight-etl .` then `docker run --rm -v "$(pwd)/outputs:/app/outputs" presight-etl` | **no datasets mount needed**; or `docker compose run --rm etl` (the `etl` service has the `etl` profile, so `docker compose up -d` does not start it) |
 
-Notes: on Linux, run the container with `--user $(id -u):$(id -g)` if the host `outputs/` is not writable by uid 10001. Local Spark on Windows needs `JAVA_HOME` set to a path **without spaces** (use the 8.3 short path) and falls back to a pandas/pyarrow writer when `winutils` is absent; on Linux/Docker it uses Spark's native writer.
+Notes: the container runs as the unprivileged user uid 10001 and only `/app/outputs` is writable by it (the code and the baked-in datasets are owned by root). On Linux, run the container with `--user $(id -u):$(id -g)` if the host `outputs/` folder itself is not writable by uid 10001. Existing files in `outputs/` do not need to be writable: the pipeline writes each output to a temporary name and renames it into place, so a read-only leftover (for example one written by Airflow) is replaced instead of failing with `PermissionError`. Local Spark on Windows needs `JAVA_HOME` set to a path **without spaces** (use the 8.3 short path) and falls back to a pandas/pyarrow writer when `winutils` is absent; on Linux/Docker it uses Spark's native writer.
 
 ## 2. Evidence (what was actually run)
 
 | Area | Result | Evidence |
 |---|---|---|
-| ETL | 50,000 transactions in 1.4 s locally, 2.0 s in the container (target < 30 s) | `outputs/pipeline_summary.txt`, `outputs/results/Akanksha/01_foundations/etl_run_log.txt` (INFO detection report with row counts per issue) |
+| ETL | 50,000 transactions in 1.4 s locally; in the container 7.7 s including container start, 1.77 s for the pipeline itself (target < 30 s) | `outputs/pipeline_summary.txt`, `outputs/results/Akanksha/01_foundations/etl_run_log.txt` (INFO detection report with row counts per issue) |
 | DQ gate | 23 tests; 6 required + 3 bonus check types over **all four datasets including salary history**; gate blocks on duplicate key / orphan key / key column < 80% / negative amount / start > end / unflagged salary-level mismatch / broken salary chain / Hire row with a previous salary; a crashing check is a blocking failure | `tests/test_dq_gate.py`, `outputs/dq_report_*.md`, `outputs/dq_report_*_raw.md` |
 | DQ gate proof | 10 of 10 scenarios behave as expected: the real pipeline is run on corrupted copies of the data and stops with exit 2 at the right stage (raw or clean), writes no clean output, and leaves a DQ report. Includes the same scenario inside the Docker image | `outputs/results/Akanksha/04_infrastructure/dq_gate_proof.md` / `.json` |
 | SQL | Whole file runs on an empty DuckDB (46 statements); 15/15 assertions; bridge has 69,830 rows; 0 inverted / overlapping / gapped SCD2 periods | `outputs/results/Akanksha/02_sql_and_viz/sql_workflow_run.json`, SCD2 / bridge validation in `outputs/results/Akanksha/01_foundations/scd2_validation_results.txt` |
@@ -39,7 +39,7 @@ Notes: on Linux, run the container with `--user $(id -u):$(id -g)` if the host `
 | Spark | 99,996 events, 365 daily partitions 2025-01-01..2025-12-31, **no 2026 partition**; 55.7 s, ~1,800 events/s (Linux container, native writer); identical row counts to the Windows run | `outputs/results/Akanksha/03_big_data/spark_run_summary.json` |
 | Kafka | Live broker: 8,333 January events produced and consumed, 14 Critical forwarded, 14 confirmed on the broker's topic offset, 19.2 msg/s | `outputs/kafka/summary.json` |
 | Airflow | A run through the scheduler succeeded (Airflow 2.7.3, all 9 tasks); it covers all four datasets, and the `pipeline_summary.txt` it writes has the same sections as the standalone run (execution time, DQ gate results). Failure test (a salary-history row for a non-existent employee), re-run on 2026-12-05: `validate_data_quality` **failed at once with no retry** (a gate failure is an `AirflowFailException`; other errors keep `retries=2`), the 4 downstream tasks were `upstream_failed`, no clean outputs were written. Clean files are staged in `outputs/_staging/<run_id>/` after the clean-stage gate and only moved into `outputs/` by `load_to_output` | `outputs/pipeline_report_*.txt`, `outputs/results/Akanksha/04_infrastructure/airflow_gate_failure_evidence.txt` |
-| Docker | Builds; runs as uid 10001; 488 MB (was 1.34 GB); task command works with no datasets mount; bad data makes the container exit 2 with no data outputs | commands in section 1 |
+| Docker | Builds; runs as uid 10001 and cannot modify the code or datasets in the image; 467 MB (was 1.34 GB, then 489 MB); the task command works with no datasets mount (exit 0, 7.7 s including container start; the pipeline itself takes 1.77 s); bad data makes the container exit 2 with no data outputs | commands in section 1 |
 
 ## 3. Deviations from the brief (and why)
 
@@ -74,7 +74,7 @@ Notes: on Linux, run the container with `--user $(id -u):$(id -g)` if the host `
 | Spark task only checked output folders existed | Every table is read back from disk and its row count compared; escalation and partition invariants asserted |
 | Access matrix had conflicting permissions; could not explain retention / access | Governance doc v2: four allowed access levels with footnotes, no delete outside the retention process, consistent classification, written reasoning for every retention period and persona |
 | Container needed an undocumented datasets mount | Datasets baked in; task command verified without a mount; run instructions above |
-| Container ran as root; image large; requirements unpinned | uid 10001; pinned minimal requirements; 488 MB |
+| Container ran as root; image large; requirements unpinned | uid 10001 (only `/app/outputs` is writable by it); pinned minimal requirements; 467 MB |
 | No notes; deviations undocumented; results reported as verified when the checks could not fail | This file; section 3 lists every deviation; section 2 lists evidence; the tests show the checks can fail |
 
 ## 5. Interview crib: how to add a DQ test without changing code

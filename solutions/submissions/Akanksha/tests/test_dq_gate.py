@@ -294,6 +294,19 @@ def test_write_outputs_can_stage_without_touching_the_output_folder(clean_tables
     assert not (tmp_path / "outputs").exists()                              # nothing leaked into OUTPUT_DIR
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows refuses to rename over a read-only file; the scenario is the Linux container")
+def test_write_outputs_replaces_a_file_the_runtime_user_cannot_overwrite(clean_tables, tmp_path, monkeypatch):
+    """Renaming needs only a writable FOLDER, so a read-only leftover (e.g. written by another user on a
+    shared mount) must not stop the pipeline - this is what the non-root container hits on a bind mount."""
+    monkeypatch.setattr(etl, "OUTPUT_DIR", str(tmp_path))
+    stale = tmp_path / "projects_clean.csv"
+    stale.write_text("stale")
+    stale.chmod(0o444)
+    etl.write_outputs(clean_tables["projects"], clean_tables["employees"], clean_tables["transactions"])
+    assert stale.read_text().startswith("project_id")                      # replaced, not left stale
+    assert not list(tmp_path.glob("*.tmp"))                               # no temp files left behind
+
+
 def test_pipeline_runs_clean_and_flags_missing_amounts(tmp_path, monkeypatch):
     monkeypatch.setattr(etl, "DATA_DIR", DATASETS)
     monkeypatch.setattr(etl, "OUTPUT_DIR", str(tmp_path))
