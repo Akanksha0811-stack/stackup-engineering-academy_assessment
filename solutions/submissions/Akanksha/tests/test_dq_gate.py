@@ -147,6 +147,13 @@ def test_distribution_check_names_the_same_value_whatever_the_row_order():
     assert messages == {"manager: 'EMP1' is 33.3% of rows"}
 
 
+def test_dates_that_pandas_versions_disagree_on_are_invalid_everywhere():
+    raw = pd.Series(["2024-03-05", "2024-03-05 10:30:00", "-999", "99999-01-01", "0999-01-01", "05/03/2024", None])
+    parsed = dq._dates(raw)
+    assert parsed.notna().tolist() == [True, True, False, False, False, False, False]
+    assert parsed.iloc[1] == pd.Timestamp("2024-03-05 10:30:00")
+
+
 def test_failures_log_a_warning(clean_tables, cfg, caplog):
     with caplog.at_level("WARNING", logger="dq_framework"):
         dq.run_data_quality_checks(clean_tables["transactions"], "transactions", tables=clean_tables, config=cfg)

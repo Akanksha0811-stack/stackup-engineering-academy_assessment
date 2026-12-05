@@ -88,13 +88,22 @@ def _num(series):
     return pd.to_numeric(series, errors="coerce")
 
 
+_ISO_DATE = r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?"
+
+
 def _dates(series):
+    """Parse a column of ISO dates the same way on every pandas version.
+
+    Only YYYY-MM-DD (optionally with a time) is accepted, and only years a nanosecond timestamp can hold.
+    Without this, pandas 3 reads "-999" as the year -999 (a valid date) while pandas 2 rejects it, and the
+    raw-stage reports would show different counts depending on the installed pandas.
+    """
     if pd.api.types.is_datetime64_any_dtype(series):
         return series
-    try:
-        return pd.to_datetime(series, errors="coerce", format="ISO8601")
-    except (TypeError, ValueError):
-        return pd.to_datetime(series, errors="coerce")
+    text = series.astype("string")
+    shaped = text.str.fullmatch(_ISO_DATE).fillna(False).astype(bool)
+    year = pd.to_numeric(text.str[:4].where(shaped), errors="coerce")
+    return pd.to_datetime(text.where(shaped & year.between(1678, 2261)), errors="coerce", format="ISO8601")
 
 
 def _require(df, *cols):

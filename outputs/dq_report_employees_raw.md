@@ -1,5 +1,5 @@
 # Data Quality Report — employees (raw stage)
-_Generated 2026-12-05T18:48:04_
+_Generated 2026-12-05T19:19:34_
 
 **Checks run:** 10 | **Passed:** 5 | **Failed:** 5 | **Gate:** PASSED
 

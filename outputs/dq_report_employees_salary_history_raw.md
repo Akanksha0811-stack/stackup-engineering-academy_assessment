@@ -1,5 +1,5 @@
 # Data Quality Report — employees_salary_history (raw stage)
-_Generated 2026-12-05T18:48:04_
+_Generated 2026-12-05T19:19:34_
 
 **Checks run:** 11 | **Passed:** 8 | **Failed:** 3 | **Gate:** PASSED
 
