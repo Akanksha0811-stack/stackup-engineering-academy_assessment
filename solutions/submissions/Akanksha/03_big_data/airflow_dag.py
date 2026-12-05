@@ -99,7 +99,7 @@ def _load_raw():
 
 def _build_clean(raw):
     projects = etl.transform_projects(raw["projects"])
-    employees = etl.clean_employees(raw["employees"])
+    employees = etl.clean_employees(raw["employees"], projects=raw["projects"], transactions=raw["transactions"])
     transactions = etl.enrich_transactions(raw["transactions"], projects, employees)
     history = etl.clean_salary_history(raw["employees_salary_history"])
     return {"projects": projects, "employees": employees, "transactions": transactions,

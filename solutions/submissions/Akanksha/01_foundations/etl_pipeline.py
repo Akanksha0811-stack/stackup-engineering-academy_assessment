@@ -181,7 +181,22 @@ def load_employees(filepath: str) -> pd.DataFrame:
     return df
 
 
-def clean_employees(df: pd.DataFrame) -> pd.DataFrame:
+# Required employee columns for the missing-value check. manager_id is left out on purpose: it is
+# legitimately empty at the top of the hierarchy. region is optional.
+EMPLOYEE_REQUIRED_COLUMNS = ['employee_id', 'full_name', 'email', 'department', 'role', 'level',
+                             'hire_date', 'salary', 'status', 'years_experience']
+# No hire date can be earlier than this: a deliberately generous floor (the earliest hire in the data is 2000-02-15).
+HIRE_DATE_EARLIEST = pd.Timestamp("1990-01-01")
+
+
+def _missing_mask(df: pd.DataFrame, columns: list) -> pd.DataFrame:
+    """True where a value is null OR an empty / whitespace-only string (vectorised, one column of flags per column)."""
+    present = df[columns]
+    blank = present.astype("string").apply(lambda s: s.str.strip().eq("")).fillna(False).astype(bool)
+    return present.isna() | blank
+
+
+def clean_employees(df: pd.DataFrame, projects: pd.DataFrame = None, transactions: pd.DataFrame = None) -> pd.DataFrame:
     """
     Detect, flag and fix the data quality issues in employees.csv (Task 1.3).
 
@@ -189,19 +204,41 @@ def clean_employees(df: pd.DataFrame) -> pd.DataFrame:
     comment before its fix. Nothing is silently rewritten: each fix adds a *_was_* flag
     column, and values that cannot be corrected reliably are nulled or flagged, not guessed.
 
-      1. Missing email                         -> placeholder + email_was_missing
+      1. Missing value (null or empty string)  -> placeholder email + email_was_missing; blanks in
+                                                  other required columns become null
       2. Invalid hire_date (sentinel garbage)  -> null + hire_date_was_invalid
-      3. Impossible years_experience (-1)      -> null + years_experience_was_invalid
-      4. Employee listed as their own manager  -> manager blanked + manager_id_was_invalid
-      5. Salary far outside the range for the level -> flagged in salary_anomaly (not overwritten)
+      3. Implausible hire_date (before 1990 or in the future) -> null + hire_date_was_invalid
+      4. years_experience outside its range    -> null + years_experience_was_invalid
+      5. Employee listed as their own manager  -> manager blanked + manager_id_was_invalid
+      6. Salary outside its range, or far outside the range for the level -> flagged in salary_anomaly
+
+    At the end it logs ONE line for each of the six categories of the brief (including the ones
+    with 0 rows): missing values, invalid date formats, implausible dates, numeric out of range,
+    logical inconsistencies and status conflicts. The last one needs `projects` and `transactions`
+    (Inactive employees who still manage projects, approve payments or manage people).
     """
     logger.info("Cleaning employees data...")
     df = df.copy()
+    rules = dq.load_config()["datasets"]["employees"]          # ranges live in dq_config.yaml, not here
+    salary_min, salary_max = (rules["numeric_ranges"]["salary"][k] for k in ("min", "max"))
+    years_min, years_max = (rules["numeric_ranges"]["years_experience"][k] for k in ("min", "max"))
+    report = {}
 
-    # Issue 1: Missing emails — 10 rows have null email values.
+    # Category 1 - missing values: null OR an empty / whitespace-only string, in every required column.
+    # Blank strings in the other columns become real nulls so downstream completeness checks see them.
+    missing = _missing_mask(df, EMPLOYEE_REQUIRED_COLUMNS)
+    for col in EMPLOYEE_REQUIRED_COLUMNS:
+        if col != 'email':
+            blank_only = missing[col] & df[col].notna()
+            if blank_only.any():          # assigning NaN even through an all-False mask would turn int columns into floats
+                df.loc[blank_only, col] = np.nan
+    report['missing'] = {c: int(n) for c, n in missing.sum().items() if n}
+    report['missing_rows'] = int(missing.any(axis=1).sum())
+
+    # Issue 1: Missing emails — 10 rows have null email values (an empty string counts too).
     # Fix: replace with a placeholder so downstream joins/reports don't break on NaN,
     # and flag the row so the placeholder is never mistaken for a real address.
-    missing_email = df['email'].isna()
+    missing_email = missing['email']
     df['email_was_missing'] = missing_email
     logger.info(f"Missing emails: {missing_email.sum()}")
     df.loc[missing_email, 'email'] = 'unknown@presight.ai'
@@ -211,31 +248,47 @@ def clean_employees(df: pd.DataFrame) -> pd.DataFrame:
     # Fix: convert to proper datetime, coercing invalid values to NaT (null)
     # rather than guessing a fake date; the original problem is flagged.
     parsed_hire = pd.to_datetime(df['hire_date'], errors='coerce')
-    df['hire_date_was_invalid'] = df['hire_date'].notna() & parsed_hire.isna()
-    df['hire_date'] = parsed_hire
-    logger.info(f"Invalid hire_date values converted to null: {df['hire_date_was_invalid'].sum()}")
+    invalid_hire = df['hire_date'].notna() & parsed_hire.isna()
+    report['invalid_dates'] = int(invalid_hire.sum())
 
-    # Issue 3: Invalid years_experience — 5 rows have a value of -1,
+    # Issue 3: Implausible hire_date — a date that parses but cannot be right: before the company's records
+    # start (HIRE_DATE_EARLIEST) or in the future. Same fix as an invalid date: null and flag, never guess.
+    implausible_hire = parsed_hire.notna() & ((parsed_hire < HIRE_DATE_EARLIEST) | (parsed_hire > pd.Timestamp.today()))
+    report['implausible_dates'] = int(implausible_hire.sum())
+    df['hire_date_was_invalid'] = invalid_hire | implausible_hire
+    df['hire_date'] = parsed_hire.mask(implausible_hire)
+    logger.info(f"Invalid hire_date values converted to null: {invalid_hire.sum()}; implausible: {implausible_hire.sum()}")
+
+    # Issue 4: years_experience outside its range — 5 rows have a value of -1,
     # which is impossible (negative work experience). This looks like a
-    # sentinel for "unknown" rather than a real measurement.
+    # sentinel for "unknown" rather than a real measurement. (An upper bound catches absurd values too.)
     # Fix: convert to null rather than guessing a fabricated value (and flag it).
-    invalid_experience = df['years_experience'] < 0
+    invalid_experience = (df['years_experience'] < years_min) | (df['years_experience'] > years_max)
     df['years_experience_was_invalid'] = invalid_experience
+    report['years_out_of_range'] = int(invalid_experience.sum())
     logger.info(f"Invalid years_experience values converted to null: {invalid_experience.sum()}")
     df.loc[invalid_experience, 'years_experience'] = np.nan
 
-    # Issue 4: An employee listed as their own manager (impossible hierarchy).
+    # Issue 5: An employee listed as their own manager (impossible hierarchy).
     # Fix: blank the manager rather than invent one, and flag it. (manager_id
     # 'EMP0000' is NOT treated as an error: it is the org-root sentinel used by 5
     # senior records and is explicitly exempted in dq_config.yaml.)
     self_managed = df['manager_id'].notna() & (df['manager_id'] == df['employee_id'])
     df['manager_id_was_invalid'] = self_managed
+    report['self_manager'] = int(self_managed.sum())
     logger.info(f"Employees who were their own manager, manager blanked: {self_managed.sum()}")
     df.loc[self_managed, 'manager_id'] = np.nan
 
-    # Issue 5: Salary/level mismatch — 3 Junior-level employees have salaries
+    # A manager_id that points at nobody (the exempt org-root sentinel excluded). Reported; the raw
+    # referential-integrity gate blocks the run before this point if it ever happens.
+    exempt = set(rules["foreign_keys"]["manager_id"].get("exempt_values") or [])
+    dangling_manager = df['manager_id'].notna() & ~df['manager_id'].isin(set(df['employee_id']) | exempt)
+    report['dangling_manager'] = int(dangling_manager.sum())
+
+    # Issue 6: Salary/level mismatch — 3 Junior-level employees have salaries
     # far outside the normal Junior range (detected via IQR outlier bounds
     # per level, not a fixed threshold, since "normal" salary varies by level).
+    # A salary outside the absolute range from dq_config.yaml is flagged the same way.
     # Fix: flag rather than overwrite — the anomaly is suspicious but we have
     # no reliable source of truth to correct it to, so silently changing the
     # value risks losing real information.
@@ -245,10 +298,47 @@ def clean_employees(df: pd.DataFrame) -> pd.DataFrame:
         lower, upper = q1 - 1.5 * iqr, q3 + 1.5 * iqr
         return (group < lower) | (group > upper)
 
-    df['salary_anomaly'] = df.groupby('level')['salary'].transform(iqr_outlier_mask)
+    salary_vs_level = df.groupby('level')['salary'].transform(iqr_outlier_mask)
+    salary_out_of_range = (df['salary'] < salary_min) | (df['salary'] > salary_max)
+    df['salary_anomaly'] = salary_vs_level | salary_out_of_range
+    report['salary_vs_level'] = int(salary_vs_level.sum())
+    report['salary_out_of_range'] = int(salary_out_of_range.sum())
     logger.info(f"Salary anomalies flagged (outside IQR bounds for their level): {df['salary_anomaly'].sum()}")
 
+    # Category 6 - status conflicts: a record whose state contradicts other fields. Reported, not rewritten.
+    inactive = set(df.loc[df['status'].astype(str).str.strip().str.lower() == 'inactive', 'employee_id'])
+    if projects is not None and transactions is not None:
+        report['status'] = {
+            "Inactive project managers": int(projects['project_manager_id'].isin(inactive).sum()),
+            "Inactive approvers": int(transactions['approved_by'].isin(inactive).sum()),
+            "Inactive managers of others": int(df['manager_id'].isin(inactive).sum()),
+            "Paid transactions with no approver": int(((transactions['payment_status'] == 'Paid')
+                                                       & transactions['approved_by'].isna()).sum()),
+        }
+
+    _log_employee_detection_report(report, len(df), (salary_min, salary_max), (years_min, years_max))
     return df
+
+
+def _log_employee_detection_report(report: dict, rows: int, salary_range: tuple, years_range: tuple) -> None:
+    """The Task 1.3 detection report: one INFO line per category, 0 results included."""
+    fmt = lambda parts: ", ".join("%s=%d" % kv for kv in parts.items())  # noqa: E731
+    logger.info("Task 1.3 detection report - employees.csv (%d rows)", rows)
+    logger.info("  [1/6] Missing values (null or empty string) in required columns: %s -> %d rows affected",
+                fmt(report['missing']) or "none", report['missing_rows'])
+    logger.info("  [2/6] Invalid date formats (hire_date does not parse): %d -> set to null and flagged", report['invalid_dates'])
+    logger.info("  [3/6] Implausible dates (hire_date before %s or in the future): %d -> set to null and flagged",
+                HIRE_DATE_EARLIEST.date(), report['implausible_dates'])
+    logger.info("  [4/6] Numeric out of range: years_experience outside %d-%d=%d (set to null), salary outside %d-%d=%d (flagged)",
+                years_range[0], years_range[1], report['years_out_of_range'],
+                salary_range[0], salary_range[1], report['salary_out_of_range'])
+    logger.info("  [5/6] Logical inconsistencies: salary far outside the range for the level=%d, own manager=%d, "
+                "manager_id pointing to no employee=%d",
+                report['salary_vs_level'], report['self_manager'], report['dangling_manager'])
+    if 'status' in report:
+        logger.info("  [6/6] Status conflicts: %s", fmt(report['status']))
+    else:
+        logger.info("  [6/6] Status conflicts: not checked (projects and transactions were not supplied)")
 
 
 def load_salary_history(filepath: str) -> pd.DataFrame:
@@ -518,7 +608,7 @@ def run_pipeline():
 
     # Step 3: Clean
     clean_projects    = transform_projects(raw_projects)
-    clean_emp         = clean_employees(raw_employees)
+    clean_emp         = clean_employees(raw_employees, projects=raw_projects, transactions=raw_transactions)
     clean_history     = clean_salary_history(raw_history)
 
     # Step 4: Enrich

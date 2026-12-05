@@ -37,7 +37,8 @@ def raw_tables():
 @pytest.fixture(scope="module")
 def clean_tables(raw_tables):
     projects = etl.transform_projects(raw_tables["projects"])
-    employees = etl.clean_employees(raw_tables["employees"])
+    employees = etl.clean_employees(raw_tables["employees"], projects=raw_tables["projects"],
+                                    transactions=raw_tables["transactions"])
     transactions = etl.enrich_transactions(raw_tables["transactions"], projects, employees)
     history = etl.clean_salary_history(raw_tables["employees_salary_history"])
     return {"projects": projects, "employees": employees, "transactions": transactions,
@@ -261,6 +262,67 @@ def test_temporal_rule_blocks_only_when_the_config_says_so(clean_tables, cfg):
     strict["datasets"]["transactions"]["temporal_rules"][0]["blocking"] = True
     with pytest.raises(dq.DataQualityGateError, match="transactions.temporal_reference"):
         dq.run_all(clean_tables, stage="clean", config=strict)
+
+
+# ---------------------------------------------------------------- Task 1.3: the six detection categories
+def _clean_employees_logged(raw_tables, caplog, employees=None, projects=None, transactions=None):
+    caplog.clear()
+    with caplog.at_level("INFO"):
+        out = etl.clean_employees(raw_tables["employees"] if employees is None else employees,
+                                  projects=raw_tables["projects"] if projects is None else projects,
+                                  transactions=raw_tables["transactions"] if transactions is None else transactions)
+    return out, [r.getMessage() for r in caplog.records]
+
+
+def test_task_13_logs_one_line_per_category_including_zero_results(raw_tables, caplog):
+    _, lines = _clean_employees_logged(raw_tables, caplog)
+    report = {k: next(l for l in lines if "[%d/6]" % k in l) for k in range(1, 7)}   # every category has a line
+    assert "email=10" in report[1] and "10 rows affected" in report[1]
+    assert ": 8 ->" in report[2]
+    assert ": 0 ->" in report[3]                                                      # a zero is still reported
+    assert "years_experience outside 0-50=5" in report[4] and "salary outside 10000-100000=0" in report[4]
+    assert "own manager=1" in report[5] and "salary far outside the range for the level=3" in report[5]
+    assert "Inactive project managers=0" in report[6] and "Inactive approvers=0" in report[6]
+    assert "Inactive managers of others=0" in report[6]
+    assert "Paid transactions with no approver=1827" in report[6]
+
+
+def test_empty_and_whitespace_strings_count_as_missing(raw_tables, caplog):
+    emp = raw_tables["employees"].copy()
+    emp = emp.astype({"email": "object", "full_name": "object", "department": "object"})
+    i_email, i_name, i_dept = emp.index[emp["email"].notna()][:3]
+    emp.loc[i_email, "email"] = ""
+    emp.loc[i_name, "full_name"] = "   "
+    emp.loc[i_dept, "department"] = ""
+    out, lines = _clean_employees_logged(raw_tables, caplog, employees=emp)
+    assert out.loc[i_email, "email_was_missing"] and out.loc[i_email, "email"] == "unknown@presight.ai"
+    assert pd.isna(out.loc[i_name, "full_name"]) and pd.isna(out.loc[i_dept, "department"])   # blanks become real nulls
+    line = next(l for l in lines if "[1/6]" in l)
+    assert "full_name=1" in line and "department=1" in line and "email=11" in line
+
+
+def test_cleaning_keeps_column_types_when_nothing_is_blank(raw_tables, caplog):
+    """The blank-string handling must not turn integer columns into floats (salary 17839 -> 17839.0)."""
+    out, _ = _clean_employees_logged(raw_tables, caplog)
+    assert out["salary"].dtype == raw_tables["employees"]["salary"].dtype
+
+
+def test_inactive_employee_managing_a_project_is_reported_as_a_status_conflict(raw_tables, caplog):
+    emp, projects = raw_tables["employees"], raw_tables["projects"].copy()
+    inactive = emp.loc[emp["status"] == "Inactive", "employee_id"].iloc[0]
+    projects.loc[projects.index[0], "project_manager_id"] = inactive
+    _, lines = _clean_employees_logged(raw_tables, caplog, projects=projects)
+    assert "Inactive project managers=1" in next(l for l in lines if "[6/6]" in l)
+
+
+def test_implausible_hire_dates_are_nulled_and_flagged(raw_tables, caplog):
+    emp = raw_tables["employees"].copy()
+    ok = emp.index[pd.to_datetime(emp["hire_date"], errors="coerce").notna()][:2]
+    emp.loc[ok[0], "hire_date"] = "1950-01-01"          # before the company's records start
+    emp.loc[ok[1], "hire_date"] = "2999-01-01"          # in the future
+    out, lines = _clean_employees_logged(raw_tables, caplog, employees=emp)
+    assert out.loc[list(ok), "hire_date"].isna().all() and out.loc[list(ok), "hire_date_was_invalid"].all()
+    assert ": 2 ->" in next(l for l in lines if "[3/6]" in l)
 
 
 # ---------------------------------------------------------------- end to end: the pipeline really stops
