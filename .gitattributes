@@ -1,0 +1,5 @@
+# Binary deliverables must never be line-ending converted: on Windows (core.autocrlf=true) git treated the
+# dashboard PDF as text and rewrote its line endings on checkout, which corrupts the PDF's internal offsets.
+*.pdf binary
+*.pbix binary
+*.parquet binary
