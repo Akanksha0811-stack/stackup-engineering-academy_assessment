@@ -31,10 +31,10 @@ Notes: on Linux, run the container with `--user $(id -u):$(id -g)` if the host `
 
 | Area | Result | Evidence |
 |---|---|---|
-| ETL | 50,000 transactions in 1.4 s locally, 2.0 s in the container (target < 30 s) | `outputs/pipeline_summary.txt` |
+| ETL | 50,000 transactions in 1.4 s locally, 2.0 s in the container (target < 30 s) | `outputs/pipeline_summary.txt`, `outputs/results/Akanksha/01_foundations/etl_run_log.txt` (INFO detection report with row counts per issue) |
 | DQ gate | 23 tests; 6 required + 3 bonus check types over **all four datasets including salary history**; gate blocks on duplicate key / orphan key / key column < 80% / negative amount / start > end / unflagged salary-level mismatch / broken salary chain / Hire row with a previous salary; a crashing check is a blocking failure | `tests/test_dq_gate.py`, `outputs/dq_report_*.md`, `outputs/dq_report_*_raw.md` |
 | DQ gate proof | 10 of 10 scenarios behave as expected: the real pipeline is run on corrupted copies of the data and stops with exit 2 at the right stage (raw or clean), writes no clean output, and leaves a DQ report. Includes the same scenario inside the Docker image | `outputs/results/Akanksha/04_infrastructure/dq_gate_proof.md` / `.json` |
-| SQL | Whole file runs on an empty DuckDB (46 statements); 15/15 assertions; bridge has 69,830 rows; 0 inverted / overlapping / gapped SCD2 periods | `outputs/results/Akanksha/02_sql_and_viz/sql_workflow_run.json` |
+| SQL | Whole file runs on an empty DuckDB (46 statements); 15/15 assertions; bridge has 69,830 rows; 0 inverted / overlapping / gapped SCD2 periods | `outputs/results/Akanksha/02_sql_and_viz/sql_workflow_run.json`, SCD2 / bridge validation in `outputs/results/Akanksha/01_foundations/scd2_validation_results.txt` |
 | Query optimisation | Nested-loop row store: 164.6 ms to 9.0 ms = **18.3x** (indexes alone 16.0x, rewrite alone 0.71x). DuckDB ~1.0x. Same 923 rows in every variant | `query_benchmark.json`, `query_plans.txt` |
 | Spark | 99,996 events, 365 daily partitions 2025-01-01..2025-12-31, **no 2026 partition**; 55.7 s, ~1,800 events/s (Linux container, native writer); identical row counts to the Windows run | `outputs/results/Akanksha/03_big_data/spark_run_summary.json` |
 | Kafka | Live broker: 8,333 January events produced and consumed, 14 Critical forwarded, 14 confirmed on the broker's topic offset, 19.2 msg/s | `outputs/kafka/summary.json` |

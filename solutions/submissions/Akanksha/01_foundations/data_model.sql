@@ -575,7 +575,7 @@ FROM bridge_employee_project;
 
 
 -- ===========================================================================
--- SECTION 3 — TASK 2.1: Answer five business questions
+-- SECTION 3 — TASK 2.1: Answer six business questions
 -- ===========================================================================
 --
 -- Write a SQL query to answer each question.

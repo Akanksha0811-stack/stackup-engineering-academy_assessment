@@ -16,9 +16,6 @@ venv/
 
 # Not used by the ETL image
 datasets/events_stream/
-hazmat-agent-demo/
-prototype/
 docs/
 tasks/
 starter_files/
-graphify-out/

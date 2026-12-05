@@ -1,0 +1,40 @@
+Task 1.2 - SCD2 / bridge validation (data_model.sql run on an empty DuckDB, 2026-12-05T17:08:04)
+
+Assertions
+  [PASS] SCD2: no employee has two current rows 
+  [PASS] SCD2: every employee has exactly one current row 
+  [PASS] SCD2: no inverted periods (valid_to < valid_from) 
+  [PASS] SCD2: no overlapping periods 
+  [PASS] SCD2: no gaps between consecutive versions 
+  [PASS] SCD2: version count = distinct (employee, effective_date) + employees without history - dim_employee=2231 expected=2231 (same-day duplicates in source: 1)
+  [PASS] Same-day change (EMP0084 on 2025-03-02) is one valid, non-inverted version - latest version from 2025-03-02 salary 23354.00 (Mid)
+  [PASS] SCD2: current-version salary equals employees.csv for every employee - 0 mismatches []
+  [PASS] bridge_employee_project is populated - 69830 rows, 960 employees, 500 projects
+  [PASS] every project manager appears in the bridge as 'Manager' - 500 of 500
+
+Validation queries (zero rows = integrity holds)
+
+#24 SELECT employee_id, COUNT(*) AS current_count FROM dim_employee WHERE is_current = TRUE GROUP BY employee_id H
+   rows=0 cols=['employee_id', 'current_count']
+
+#25 SELECT employee_id, COUNT(*) AS version_count FROM dim_employee GROUP BY employee_id ORDER BY version_count DE
+   rows=10 cols=['employee_id', 'version_count']
+   ('EMP0380', '5')
+   ('EMP0413', '5')
+   ('EMP0527', '5')
+   ('EMP0610', '5')
+   ('EMP0832', '5')
+
+#26 SELECT a.employee_id, a.employee_key AS version_a, b.employee_key AS version_b, a.valid_from AS a_start, a.val
+   rows=0 cols=['employee_id', 'version_a', 'version_b', 'a_start', 'a_end', 'b_start', 'b_end']
+
+#27 SELECT employee_id, employee_key, valid_from, valid_to FROM dim_employee WHERE valid_to < valid_from
+   rows=0 cols=['employee_id', 'employee_key', 'valid_from', 'valid_to']
+
+#28 SELECT employee_id, valid_to AS prev_end, next_from FROM ( SELECT employee_id, valid_to, LEAD(valid_from) OVER
+   rows=0 cols=['employee_id', 'prev_end', 'next_from']
+
+#29 SELECT COUNT(*) AS bridge_rows, COUNT(DISTINCT employee_key) AS distinct_employees, COUNT(DISTINCT project_key
+   rows=1 cols=['bridge_rows', 'distinct_employees', 'distinct_projects', 'manager_rows']
+   ('69830', '960', '500', '500')
+

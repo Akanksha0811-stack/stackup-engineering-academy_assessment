@@ -19,7 +19,8 @@ Prerequisite: the ETL has produced outputs/*_clean.csv
     python solutions/submissions/Akanksha/01_foundations/etl_pipeline.py
 Run:
     python solutions/submissions/Akanksha/02_sql_and_viz/run_sql_workflow.py
-Exit code 0 = everything passed. Results: outputs/results/Akanksha/02_sql_and_viz/
+Exit code 0 = everything passed. Results: outputs/results/Akanksha/02_sql_and_viz/ (and the SCD2 / bridge
+validation evidence for Task 1.2 in outputs/results/Akanksha/01_foundations/)
 """
 from __future__ import annotations
 
@@ -48,6 +49,7 @@ def repo_root():
 ROOT = repo_root()
 SQL_FILE = os.path.join(ROOT, "solutions", "submissions", "Akanksha", "01_foundations", "data_model.sql")
 OUT_DIR = os.path.join(ROOT, "outputs", "results", "Akanksha", "02_sql_and_viz")
+OUT_DIR_P1 = os.path.join(ROOT, "outputs", "results", "Akanksha", "01_foundations")
 
 CHECKS = []
 
@@ -151,6 +153,22 @@ def main():
                 f.write("   %s\n" % (tuple(str(v) for v in row),))
             f.write("\n")
     failed = [c for c in CHECKS if not c["passed"]]
+
+    # Task 1.2 evidence belongs to Pillar 1: validation queries V1-V6 (everything before Q1) and the SCD2/bridge checks.
+    q1 = next(i for i, r in enumerate(business) if r["sql"].startswith("SELECT department, SUM(budget)"))
+    scd2_checks = [c for c in CHECKS if c["check"].startswith(("SCD2", "Same-day", "bridge", "every project manager"))]
+    os.makedirs(OUT_DIR_P1, exist_ok=True)
+    with open(os.path.join(OUT_DIR_P1, "scd2_validation_results.txt"), "w", encoding="utf-8") as f:
+        f.write("Task 1.2 - SCD2 / bridge validation (data_model.sql run on an empty DuckDB, %s)\n\n" % datetime.now().isoformat(timespec="seconds"))
+        f.write("Assertions\n")
+        for c in scd2_checks:
+            f.write("  [%s] %s %s\n" % ("PASS" if c["passed"] else "FAIL", c["check"], ("- " + c["detail"]) if c["detail"] else ""))
+        f.write("\nValidation queries (zero rows = integrity holds)\n\n")
+        for r in business[:q1]:
+            f.write("#%d %s\n   rows=%d cols=%s\n" % (r["n"], r["sql"], r["rows"], r["cols"]))
+            for row in r["head"]:
+                f.write("   %s\n" % (tuple(str(v) for v in row),))
+            f.write("\n")
     print("\n%d/%d checks passed" % (len(CHECKS) - len(failed), len(CHECKS)))
     return 1 if failed else 0
 
