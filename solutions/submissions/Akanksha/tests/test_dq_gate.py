@@ -228,6 +228,41 @@ def test_history_same_day_change_is_warning_not_block(clean_tables, cfg):
     assert "duplicate_keys" not in res["blocking_failures"]
 
 
+# ---------------------------------------------------------------- approval dated before the approver exists (Flag 2)
+def _txn_result(tables, config):
+    return dq.run_data_quality_checks(tables["transactions"], "transactions", tables=tables,
+                                      config=config)["results"]["temporal_reference"]
+
+
+def test_approval_before_approver_exists_is_reported_but_never_blocks(clean_tables, cfg):
+    res = _txn_result(clean_tables, cfg)
+    assert res["status"] == "FAIL" and not res["blocking"]
+    assert "25 rows dated before" in res["message"]                      # the 25 rows the SCD2 join cannot match
+    assert all(r["gate_passed"] for r in dq.run_all(clean_tables, stage="clean", config=cfg, enforce=True).values())
+
+
+def test_temporal_rule_detects_one_more_bad_row(clean_tables, cfg):
+    def backdate(d):
+        i = d.index[d["approved_by"].notna() & (d["transaction_date"] >= pd.Timestamp("2023-01-01"))][0]
+        d.loc[i, "transaction_date"] = pd.Timestamp("2000-01-01")
+    res = _txn_result(mutated(clean_tables, "transactions", backdate), cfg)
+    assert "26 rows dated before" in res["message"]
+
+
+def test_temporal_rule_with_missing_reference_table_warns_instead_of_crashing(clean_tables, cfg):
+    res = _txn_result({"transactions": clean_tables["transactions"]}, cfg)
+    assert res["status"] == "FAIL" and not res["blocking"]
+    assert "cannot verify" in res["message"]
+
+
+def test_temporal_rule_blocks_only_when_the_config_says_so(clean_tables, cfg):
+    strict = copy.deepcopy(cfg)
+    strict["stages"]["clean"]["blocking_checks"].append("temporal_reference")
+    strict["datasets"]["transactions"]["temporal_rules"][0]["blocking"] = True
+    with pytest.raises(dq.DataQualityGateError, match="transactions.temporal_reference"):
+        dq.run_all(clean_tables, stage="clean", config=strict)
+
+
 # ---------------------------------------------------------------- end to end: the pipeline really stops
 def test_pipeline_aborts_and_writes_nothing_when_data_is_bad(tmp_path, monkeypatch):
     data = tmp_path / "datasets"

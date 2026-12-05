@@ -1,11 +1,11 @@
 {
-  "run": "2026-12-05T18:11:06",
-  "statements": 46,
+  "run": "2026-12-05T18:17:53",
+  "statements": 47,
   "checks": [
     {
       "check": "data_model.sql runs start to finish on an empty database",
       "passed": true,
-      "detail": "46 statements in 2.8s"
+      "detail": "47 statements in 3.3s"
     },
     {
       "check": "SCD2: no employee has two current rows",
@@ -81,6 +81,11 @@
       "check": "Q1 excludes projects with unknown (zero-filled) budget or cost",
       "passed": true,
       "detail": "60 projects excluded; Q1 returns 4 departments {'Legal': 92.9, 'Procurement': 90.88, 'Data Science': 90.86, 'Finance': 90.22}; counts in the Q1 comment match the data"
+    },
+    {
+      "check": "V7: approved transactions without an employee_key are counted, not hidden",
+      "passed": true,
+      "detail": "SQL finds 25; independent pandas count (date before approver's first known date) = 25; comment says 25"
     }
   ],
   "all_passed": true

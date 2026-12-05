@@ -159,6 +159,20 @@ def main():
           "%d projects excluded; Q1 returns %d departments %s; counts in the Q1 comment %s the data" % (
               unknown.sum(), q1_rows["rows"], got_q1, "match" if comment_ok else "DO NOT match"))
 
+    # ---- V7: approved transactions that lost their approver in the fact load (reported, expected count in the comment)
+    txn = pd.read_csv(os.path.join("outputs", "transactions_clean.csv"), parse_dates=["transaction_date"])
+    txn = txn[txn.approved_by.notna()]
+    first_known = pd.concat([pd.to_datetime(emp.set_index("employee_id").hire_date),
+                             pd.to_datetime(hist.groupby("employee_id").effective_date.min())], axis=1).min(axis=1)
+    expected_v7 = int((txn.transaction_date < txn.approved_by.map(first_known)).sum())
+    v7 = next(r for r in results if r["sql"].startswith("SELECT COUNT(*) AS approved_rows_without_employee_key"))
+    got_v7 = int(v7["head"][0][0])
+    m7 = re.search(r"Expected: (\d+) on this dataset", sql)
+    check("V7: approved transactions without an employee_key are counted, not hidden",
+          got_v7 == expected_v7 and bool(m7) and int(m7.group(1)) == got_v7,
+          "SQL finds %d; independent pandas count (date before approver's first known date) = %d; comment says %s" % (
+              got_v7, expected_v7, m7.group(1) if m7 else "n/a"))
+
     os.makedirs(OUT_DIR, exist_ok=True)
     with open(os.path.join(OUT_DIR, "sql_workflow_run.json"), "w", encoding="utf-8") as f:
         json.dump({"run": datetime.now().isoformat(timespec="seconds"), "statements": len(statements),
@@ -174,7 +188,7 @@ def main():
 
     # Task 1.2 evidence belongs to Pillar 1: validation queries V1-V6 (everything before Q1) and the SCD2/bridge checks.
     q1 = next(i for i, r in enumerate(business) if r["sql"].startswith("SELECT department, SUM(budget)"))
-    scd2_checks = [c for c in CHECKS if c["check"].startswith(("SCD2", "Same-day", "bridge", "every project manager"))]
+    scd2_checks = [c for c in CHECKS if c["check"].startswith(("SCD2", "Same-day", "bridge", "every project manager", "V7"))]
     os.makedirs(OUT_DIR_P1, exist_ok=True)
     with open(os.path.join(OUT_DIR_P1, "scd2_validation_results.txt"), "w", encoding="utf-8") as f:
         f.write("Task 1.2 - SCD2 / bridge validation (data_model.sql run on an empty DuckDB, %s)\n\n" % datetime.now().isoformat(timespec="seconds"))

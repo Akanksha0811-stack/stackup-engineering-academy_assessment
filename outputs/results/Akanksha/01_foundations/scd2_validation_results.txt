@@ -1,4 +1,4 @@
-Task 1.2 - SCD2 / bridge validation (data_model.sql run on an empty DuckDB, 2026-12-05T18:11:06)
+Task 1.2 - SCD2 / bridge validation (data_model.sql run on an empty DuckDB, 2026-12-05T18:17:53)
 
 Assertions
   [PASS] SCD2: no employee has two current rows 
@@ -11,6 +11,7 @@ Assertions
   [PASS] SCD2: current-version salary equals employees.csv for every employee - 0 mismatches []
   [PASS] bridge_employee_project is populated - 69830 rows, 960 employees, 500 projects
   [PASS] every project manager appears in the bridge as 'Manager' - 500 of 500
+  [PASS] V7: approved transactions without an employee_key are counted, not hidden - SQL finds 25; independent pandas count (date before approver's first known date) = 25; comment says 25
 
 Validation queries (zero rows = integrity holds)
 
@@ -19,11 +20,11 @@ Validation queries (zero rows = integrity holds)
 
 #25 SELECT employee_id, COUNT(*) AS version_count FROM dim_employee GROUP BY employee_id ORDER BY version_count DE
    rows=10 cols=['employee_id', 'version_count']
-   ('EMP0359', '5')
-   ('EMP0492', '5')
-   ('EMP0738', '5')
-   ('EMP0807', '5')
-   ('EMP0955', '5')
+   ('EMP0244', '5')
+   ('EMP0711', '5')
+   ('EMP0517', '5')
+   ('EMP0290', '5')
+   ('EMP0026', '5')
 
 #26 SELECT a.employee_id, a.employee_key AS version_a, b.employee_key AS version_b, a.valid_from AS a_start, a.val
    rows=0 cols=['employee_id', 'version_a', 'version_b', 'a_start', 'a_end', 'b_start', 'b_end']
@@ -37,4 +38,8 @@ Validation queries (zero rows = integrity holds)
 #29 SELECT COUNT(*) AS bridge_rows, COUNT(DISTINCT employee_key) AS distinct_employees, COUNT(DISTINCT project_key
    rows=1 cols=['bridge_rows', 'distinct_employees', 'distinct_projects', 'manager_rows']
    ('69830', '960', '500', '500')
+
+#30 SELECT COUNT(*) AS approved_rows_without_employee_key FROM fact_transactions f JOIN read_csv_auto('outputs/tra
+   rows=1 cols=['approved_rows_without_employee_key']
+   ('25',)
 

@@ -22,8 +22,8 @@ settings:
 #           run meaningless (missing key columns, duplicate keys, orphan keys).
 #   clean = data after transformation; everything the cleaning step is supposed to
 #           have fixed must now pass.
-# Checks not listed (distribution, freshness, outlier) are warnings: always logged
-# and written to the report, never blocking.
+# Checks not listed (distribution, freshness, outlier, duplicate_keys, temporal_reference) are
+# warnings: always logged and written to the report, never blocking.
 stages:
   raw:
     blocking_checks: [completeness, uniqueness, referential_integrity]
@@ -151,6 +151,14 @@ datasets:
       - name: paid_transactions_must_have_approver
         violation_expr: "payment_status == 'Paid' and approved_by != approved_by"
         blocking: false                  # warning only: 'approved_by != approved_by' is true for nulls
+    temporal_rules:                      # cross-table date rule: warning only, reported never rewritten
+      - name: approval_not_before_approver_exists
+        date_column: transaction_date
+        key_column: approved_by
+        reference_dates:                 # earliest known date of the approver across these sources
+          - {table: employees, key_column: employee_id, date_column: hire_date}
+          - {table: employees_salary_history, key_column: employee_id, date_column: effective_date}
+        blocking: false
 
   # ---------------------------------------------------------------------------
   # employees_salary_history: a change log (one row per salary / role / level change).

@@ -370,6 +370,46 @@ def check_custom_rules(df, cfg, ctx):
     return _result(not bad, "; ".join(parts), blocking=blocking)
 
 
+def _earliest_reference_dates(rule, ctx):
+    """Earliest known date per key across the rule's reference tables, or None if a table is unavailable."""
+    frames = []
+    for ref in rule["reference_dates"]:
+        ref_df = (ctx["tables"] or {}).get(ref["table"])
+        if ref_df is None or ref["key_column"] not in ref_df.columns or ref["date_column"] not in ref_df.columns:
+            return None
+        frames.append(pd.DataFrame({"key": ref_df[ref["key_column"]].astype(str), "date": _dates(ref_df[ref["date_column"]])}))
+    return pd.concat(frames).groupby("key")["date"].min()
+
+
+@register_check("temporal_reference", "temporal_rules")
+def check_temporal_reference(df, cfg, ctx):
+    """Cross-table date rule: a row's date must not be earlier than the referenced record's first known date
+    (e.g. a transaction approved before the approver was hired). Rows whose key has no reference date are
+    reported as unverifiable, not as violations. Warning-only unless a rule sets `blocking: true` AND the
+    stage lists `temporal_reference` under its blocking checks."""
+    parts, bad, blocking = [], False, False
+    for rule in cfg["temporal_rules"]:
+        _require(df, rule["date_column"], rule["key_column"])
+        first = _earliest_reference_dates(rule, ctx)
+        if first is None:
+            bad = True
+            parts.append("%s: reference table(s) not available (cannot verify)" % rule["name"])
+            continue
+        keys = df[rule["key_column"]]
+        has_key = keys.notna()
+        reference = keys.astype(str).map(first)
+        when = _dates(df[rule["date_column"]])
+        violation = has_key & reference.notna() & when.notna() & (when < reference)
+        unverifiable = int((has_key & reference.isna()).sum())
+        count = int(violation.sum())
+        if count > int(rule.get("max_violations", 0)):
+            bad = True
+            blocking = blocking or bool(rule.get("blocking", False))
+        parts.append("%s: %d rows dated before the %s's first known date%s; %d rows unverifiable (no reference date)"
+                     % (rule["name"], count, rule["key_column"], _samples(df, violation, cfg), unverifiable))
+    return _result(not bad, "; ".join(parts), blocking=blocking)
+
+
 # ------------------------------------------------------------------ runner
 def _as_of(config):
     raw = os.environ.get("DQ_AS_OF") or (config.get("settings") or {}).get("as_of_date")

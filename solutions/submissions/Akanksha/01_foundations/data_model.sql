@@ -577,6 +577,19 @@ SELECT COUNT(*) AS bridge_rows,
        SUM(CASE WHEN role_on_project = 'Manager' THEN 1 ELSE 0 END) AS manager_rows
 FROM bridge_employee_project;
 
+-- V7: Approver lost in the fact load - rows that HAVE an approver but no employee_key.
+-- Expected: 25 on this dataset (reported, not hidden). The point-in-time join above matches
+-- transaction_date to the approver's SCD2 version, so a transaction dated BEFORE the approver's
+-- first version (their hire date) finds no version and gets a NULL employee_key. That is a
+-- data-quality issue in the source (an approval that pre-dates the approver), not a join bug; it is
+-- also reported by the warn-only DQ rule `approval_not_before_approver_exists` in dq_config.yaml.
+-- The 2,444 transactions with no approver at all are legitimately NULL and are not counted here.
+SELECT COUNT(*) AS approved_rows_without_employee_key
+FROM fact_transactions f
+JOIN read_csv_auto('outputs/transactions_clean.csv') t ON t.transaction_id = f.transaction_id
+WHERE t.approved_by IS NOT NULL
+  AND f.employee_key IS NULL;
+
 
 -- ===========================================================================
 -- SECTION 3 — TASK 2.1: Answer six business questions
